@@ -47,9 +47,19 @@ public class User {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
+    // Without @JsonIgnore, serializing a Booking (which includes its own
+    // `user`) recurses forever: Booking.user -> User.bookings -> each
+    // Booking's own `user` -> User.bookings -> ... This never surfaced
+    // before because nothing created real Booking rows with a populated
+    // itinerary/user graph until PaymentService started doing so - the
+    // first real package booking immediately broke GET /bookings/user/{id}
+    // with a runaway response. Itinerary.bookings already guards against
+    // the identical cycle the same way.
+    @JsonIgnore
     @OneToMany(mappedBy = "user", cascade = CascadeType.ALL)
     private List<Booking> bookings;
 
+    @JsonIgnore
     @OneToMany(mappedBy = "user", cascade = CascadeType.ALL)
     private List<Cart> carts;
 
