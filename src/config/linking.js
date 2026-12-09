@@ -52,8 +52,26 @@ const linking = {
       HotelDetail: 'hotels/:hotelId',
       HotelBooking: 'hotels/:hotelId/book',
 
-      // Flights
-      Flights: 'flights',
+      // Flights - search criteria ride in the query string (one-way/return
+      // only, see FlightsScreen's restore effect) so a refresh re-runs the
+      // search instead of landing back on the blank form.
+      Flights: {
+        path: 'flights',
+        parse: {
+          tripType: String,
+          from: String,
+          to: String,
+          date: String,
+          returnDate: String,
+          adults: String,
+          children: String,
+          infants: String,
+          cabinClass: String,
+          fareType: String,
+          connectionFilter: String,
+          preferredAirlines: String,
+        },
+      },
       FlightBooking: 'flights/book',
       FlightReissue: 'flights/reissue',
       MyFlightBookings: 'my-bookings/flights',

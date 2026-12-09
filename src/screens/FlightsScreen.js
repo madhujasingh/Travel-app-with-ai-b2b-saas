@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -780,7 +780,7 @@ const buildFlightShareMessage = (reviewedFare, cabinClass) => {
   ].join('\n');
 };
 
-const FlightsScreen = ({ navigation }) => {
+const FlightsScreen = ({ navigation, route }) => {
   const { requireAuth } = useAuth();
   const { centeredContent, isDesktop } = useResponsive();
   const { markupFor } = useMarkup();
@@ -1141,6 +1141,7 @@ const FlightsScreen = ({ navigation }) => {
       if (dateOverride && routeInfos[0]) {
         routeInfos[0].travelDate = dateKey(dateOverride);
       }
+      syncSearchToUrl(routeInfos);
       const payload = {
         searchQuery: {
           cabinClass,
@@ -1218,6 +1219,76 @@ const FlightsScreen = ({ navigation }) => {
       setLoading(false);
     }
   };
+
+  // Puts the active search into the URL (web only in effect - native ignores
+  // it) so a refresh lands back on these results instead of the blank form.
+  // Multi-city has a variable number of legs with no clean flat query-string
+  // shape, so it's deliberately left unpersisted here - and explicitly
+  // cleared below so a later refresh can't misread an earlier one-way/return
+  // search's stale params as the (different) multi-city one.
+  const syncSearchToUrl = (routeInfosUsed) => {
+    if (tripType === 'MULTI_CITY') {
+      navigation.setParams({
+        tripType: 'MULTI_CITY',
+        from: undefined,
+        to: undefined,
+        date: undefined,
+        returnDate: undefined,
+      });
+      return;
+    }
+
+    navigation.setParams({
+      tripType,
+      from: routes[0]?.from || '',
+      to: routes[0]?.to || '',
+      date: routeInfosUsed?.[0]?.travelDate || routes[0]?.travelDate || '',
+      returnDate: tripType === 'RETURN' ? returnDate : undefined,
+      adults,
+      children,
+      infants,
+      cabinClass,
+      fareType,
+      connectionFilter,
+      preferredAirlines: preferredAirlines || undefined,
+    });
+  };
+
+  // Restores a one-way/return search from the URL once, on mount - the
+  // counterpart to syncSearchToUrl above. Guarded by hasAttemptedRestoreRef
+  // so it can never fire again once it has (including in reaction to the
+  // setParams calls syncSearchToUrl itself makes on every later search).
+  const hasAttemptedRestoreRef = useRef(false);
+  const pendingAutoSearchRef = useRef(false);
+
+  useEffect(() => {
+    if (hasAttemptedRestoreRef.current) return;
+    const params = route?.params || {};
+    if (!params.from || !params.to || !params.date) return;
+    hasAttemptedRestoreRef.current = true;
+
+    setTripType(params.tripType === 'RETURN' ? 'RETURN' : 'ONE_WAY');
+    setRoutes([createEmptyRoute(params.from, params.to, params.date)]);
+    if (params.returnDate) setReturnDate(params.returnDate);
+    if (params.adults) setAdults(params.adults);
+    if (params.children) setChildren(params.children);
+    if (params.infants) setInfants(params.infants);
+    if (params.cabinClass) setCabinClass(params.cabinClass);
+    if (params.fareType) setFareType(params.fareType);
+    if (params.connectionFilter) setConnectionFilter(params.connectionFilter);
+    if (params.preferredAirlines) setPreferredAirlines(params.preferredAirlines);
+    pendingAutoSearchRef.current = true;
+  }, [route?.params]);
+
+  // Fires exactly once, right after the restore above has written routes -
+  // searchFlights reads routes (and the other restored state) fresh here
+  // since this effect runs after that render has committed.
+  useEffect(() => {
+    if (!pendingAutoSearchRef.current) return;
+    pendingAutoSearchRef.current = false;
+    searchFlights();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routes]);
 
   // Tapping a date on the results-screen strip re-searches leg 0 on that
   // date - same behavior as MakeMyTrip's own date strip.
