@@ -944,10 +944,19 @@ const FlightsScreen = ({ navigation, route }) => {
     setRoutes((currentRoutes) => currentRoutes.filter((_, routeIndex) => routeIndex !== index));
   };
 
-  const buildRouteInfos = () => {
+  // Each accepts an optional explicit value, defaulting to the matching piece
+  // of component state - every normal call site (the Search button, the date
+  // strip, "Search Again") omits it and reads state exactly as before. The
+  // one caller that passes it is the URL-restore effect, which must not rely
+  // on `routes`/`tripType`/etc. having actually committed to state yet by
+  // the time it searches - see searchFlights below for why.
+  const buildRouteInfos = (routesArg, tripTypeArg, returnDateArg) => {
+    const effectiveRoutes = routesArg || routes;
+    const effectiveTripType = tripTypeArg || tripType;
+    const effectiveReturnDate = returnDateArg !== undefined ? returnDateArg : returnDate;
     const normalizedRoutes = [];
 
-    for (const route of routes) {
+    for (const route of effectiveRoutes) {
       const fromCode = resolveAirportCode(route.from);
       const toCode = resolveAirportCode(route.to);
       const travelDate = formatDateForApi(route.travelDate);
@@ -973,9 +982,9 @@ const FlightsScreen = ({ navigation, route }) => {
       });
     }
 
-    if (tripType === 'RETURN') {
+    if (effectiveTripType === 'RETURN') {
       const outward = normalizedRoutes[0];
-      const parsedReturnDate = formatDateForApi(returnDate);
+      const parsedReturnDate = formatDateForApi(effectiveReturnDate);
       if (!parsedReturnDate) {
         throw new Error('Enter the return date as DD/MM/YYYY or YYYY-MM-DD.');
       }
@@ -990,20 +999,22 @@ const FlightsScreen = ({ navigation, route }) => {
     return normalizedRoutes;
   };
 
-  const buildSearchModifiers = () => {
+  const buildSearchModifiers = (fareTypeArg, connectionFilterArg) => {
+    const effectiveFareType = fareTypeArg !== undefined ? fareTypeArg : fareType;
+    const effectiveConnectionFilter = connectionFilterArg || connectionFilter;
     const modifiers = {};
 
-    if (fareType) {
-      modifiers.pft = fareType;
+    if (effectiveFareType) {
+      modifiers.pft = effectiveFareType;
     }
 
-    if (connectionFilter === 'DIRECT') {
+    if (effectiveConnectionFilter === 'DIRECT') {
       modifiers.isDirectFlight = true;
       modifiers.isConnectingFlight = false;
       return modifiers;
     }
 
-    if (connectionFilter === 'CONNECTING') {
+    if (effectiveConnectionFilter === 'CONNECTING') {
       modifiers.isDirectFlight = false;
       modifiers.isConnectingFlight = true;
       return modifiers;
@@ -1014,8 +1025,9 @@ const FlightsScreen = ({ navigation, route }) => {
     return modifiers;
   };
 
-  const buildPreferredAirlinePayload = () => {
-    const tokens = preferredAirlines
+  const buildPreferredAirlinePayload = (preferredAirlinesArg) => {
+    const effectivePreferredAirlines = preferredAirlinesArg !== undefined ? preferredAirlinesArg : preferredAirlines;
+    const tokens = effectivePreferredAirlines
       .split(',')
       .map((token) => token.trim().toUpperCase())
       .filter(Boolean);
@@ -1107,13 +1119,36 @@ const FlightsScreen = ({ navigation, route }) => {
   // straight to onPress/onSearch, which invokes it with the gesture event as
   // the first argument - so a plain truthy check isn't enough, this has to
   // actually confirm it's a real Date before trusting it as one.
-  const searchFlights = async (dateOverrideArg = null) => {
+  //
+  // `overrides`, when passed, is used in place of the matching piece of
+  // component state for this one call - the URL-restore effect is the only
+  // caller that passes it. That effect calls setRoutes/setAdults/etc. and
+  // then immediately wants to search with those same values, but a fresh
+  // setState is not guaranteed to have committed by the time this function's
+  // own closure would otherwise read `routes`/`adults`/... - this was
+  // observed live as a restored "to" field resolving against the OLD, empty
+  // route on the very first auto-search after a refresh, even though the
+  // field was already rendering the correct restored value on screen.
+  // Passing the known-good values explicitly sidesteps that race entirely.
+  const searchFlights = async (dateOverrideArg = null, overrides = null) => {
     const dateOverride =
       dateOverrideArg instanceof Date && !Number.isNaN(dateOverrideArg.getTime()) ? dateOverrideArg : null;
     setAirportSuggestFor(null);
-    const adultCount = Number(adults || 0);
-    const childCount = Number(children || 0);
-    const infantCount = Number(infants || 0);
+
+    const effectiveRoutes = overrides?.routes ?? routes;
+    const effectiveTripType = overrides?.tripType ?? tripType;
+    const effectiveReturnDate = overrides?.returnDate ?? returnDate;
+    const effectiveAdults = overrides?.adults ?? adults;
+    const effectiveChildren = overrides?.children ?? children;
+    const effectiveInfants = overrides?.infants ?? infants;
+    const effectiveCabinClass = overrides?.cabinClass ?? cabinClass;
+    const effectiveFareType = overrides?.fareType ?? fareType;
+    const effectiveConnectionFilter = overrides?.connectionFilter ?? connectionFilter;
+    const effectivePreferredAirlines = overrides?.preferredAirlines ?? preferredAirlines;
+
+    const adultCount = Number(effectiveAdults || 0);
+    const childCount = Number(effectiveChildren || 0);
+    const infantCount = Number(effectiveInfants || 0);
 
     if (adultCount <= 0) {
       appAlert('Passengers required', 'Enter at least 1 adult passenger.');
@@ -1128,34 +1163,45 @@ const FlightsScreen = ({ navigation, route }) => {
     // TripJack error codes 1119/1120: children/infants can't be included in
     // a Student or Senior Citizen fare search - catch this before the round
     // trip to the API rather than surfacing their raw error code.
-    if ((fareType === 'STUDENT' || fareType === 'SENIOR_CITIZEN') && (childCount > 0 || infantCount > 0)) {
+    if ((effectiveFareType === 'STUDENT' || effectiveFareType === 'SENIOR_CITIZEN') && (childCount > 0 || infantCount > 0)) {
       appAlert(
         'Fare type restriction',
-        `${fareType === 'STUDENT' ? 'Student' : 'Senior Citizen'} fares only support adult passengers - remove children/infants or switch to Regular fare.`
+        `${effectiveFareType === 'STUDENT' ? 'Student' : 'Senior Citizen'} fares only support adult passengers - remove children/infants or switch to Regular fare.`
       );
       return;
     }
 
     try {
-      const routeInfos = buildRouteInfos();
+      const routeInfos = buildRouteInfos(effectiveRoutes, effectiveTripType, effectiveReturnDate);
       if (dateOverride && routeInfos[0]) {
         routeInfos[0].travelDate = dateKey(dateOverride);
       }
-      syncSearchToUrl(routeInfos);
+      syncSearchToUrl(routeInfos, {
+        routes: effectiveRoutes,
+        tripType: effectiveTripType,
+        returnDate: effectiveReturnDate,
+        adults: effectiveAdults,
+        children: effectiveChildren,
+        infants: effectiveInfants,
+        cabinClass: effectiveCabinClass,
+        fareType: effectiveFareType,
+        connectionFilter: effectiveConnectionFilter,
+        preferredAirlines: effectivePreferredAirlines,
+      });
       const payload = {
         searchQuery: {
-          cabinClass,
+          cabinClass: effectiveCabinClass,
           paxInfo: {
             ADULT: String(adultCount),
             CHILD: String(childCount),
             INFANT: String(infantCount),
           },
           routeInfos,
-          searchModifiers: buildSearchModifiers(),
+          searchModifiers: buildSearchModifiers(effectiveFareType, effectiveConnectionFilter),
         },
       };
 
-      const preferredAirlinePayload = buildPreferredAirlinePayload();
+      const preferredAirlinePayload = buildPreferredAirlinePayload(effectivePreferredAirlines);
       if (preferredAirlinePayload) {
         payload.searchQuery.preferredAirline = preferredAirlinePayload;
       }
@@ -1165,7 +1211,7 @@ const FlightsScreen = ({ navigation, route }) => {
       loadDateStrip(
         routeInfos[0]?.fromCityOrAirport?.code,
         routeInfos[0]?.toCityOrAirport?.code,
-        dateOverride || parseDisplayDate(routes[0]?.travelDate) || today
+        dateOverride || parseDisplayDate(effectiveRoutes[0]?.travelDate) || today
       );
 
       setLoading(true);
@@ -1226,8 +1272,12 @@ const FlightsScreen = ({ navigation, route }) => {
   // shape, so it's deliberately left unpersisted here - and explicitly
   // cleared below so a later refresh can't misread an earlier one-way/return
   // search's stale params as the (different) multi-city one.
-  const syncSearchToUrl = (routeInfosUsed) => {
-    if (tripType === 'MULTI_CITY') {
+  const syncSearchToUrl = (routeInfosUsed, overrides) => {
+    const effectiveRoutes = overrides?.routes ?? routes;
+    const effectiveTripType = overrides?.tripType ?? tripType;
+    const effectiveReturnDate = overrides?.returnDate ?? returnDate;
+
+    if (effectiveTripType === 'MULTI_CITY') {
       navigation.setParams({
         tripType: 'MULTI_CITY',
         from: undefined,
@@ -1239,18 +1289,18 @@ const FlightsScreen = ({ navigation, route }) => {
     }
 
     navigation.setParams({
-      tripType,
-      from: routes[0]?.from || '',
-      to: routes[0]?.to || '',
-      date: routeInfosUsed?.[0]?.travelDate || routes[0]?.travelDate || '',
-      returnDate: tripType === 'RETURN' ? returnDate : undefined,
-      adults,
-      children,
-      infants,
-      cabinClass,
-      fareType,
-      connectionFilter,
-      preferredAirlines: preferredAirlines || undefined,
+      tripType: effectiveTripType,
+      from: effectiveRoutes[0]?.from || '',
+      to: effectiveRoutes[0]?.to || '',
+      date: routeInfosUsed?.[0]?.travelDate || effectiveRoutes[0]?.travelDate || '',
+      returnDate: effectiveTripType === 'RETURN' ? effectiveReturnDate : undefined,
+      adults: overrides?.adults ?? adults,
+      children: overrides?.children ?? children,
+      infants: overrides?.infants ?? infants,
+      cabinClass: overrides?.cabinClass ?? cabinClass,
+      fareType: overrides?.fareType ?? fareType,
+      connectionFilter: overrides?.connectionFilter ?? connectionFilter,
+      preferredAirlines: (overrides?.preferredAirlines ?? preferredAirlines) || undefined,
     });
   };
 
@@ -1258,8 +1308,15 @@ const FlightsScreen = ({ navigation, route }) => {
   // counterpart to syncSearchToUrl above. Guarded by hasAttemptedRestoreRef
   // so it can never fire again once it has (including in reaction to the
   // setParams calls syncSearchToUrl itself makes on every later search).
+  //
+  // Searches using the params directly (via searchFlights' `overrides`
+  // argument) rather than setting state and letting searchFlights read it
+  // back - a freshly-set `routes`/`adults`/etc. is not guaranteed to have
+  // committed by the time a same-tick call would otherwise read it through
+  // the normal closure, which was observed live as a restored "to" field
+  // resolving against the stale, pre-restore route. The setState calls here
+  // still run, so the form itself displays the restored values either way.
   const hasAttemptedRestoreRef = useRef(false);
-  const pendingAutoSearchRef = useRef(false);
 
   useEffect(() => {
     if (hasAttemptedRestoreRef.current) return;
@@ -1267,8 +1324,11 @@ const FlightsScreen = ({ navigation, route }) => {
     if (!params.from || !params.to || !params.date) return;
     hasAttemptedRestoreRef.current = true;
 
-    setTripType(params.tripType === 'RETURN' ? 'RETURN' : 'ONE_WAY');
-    setRoutes([createEmptyRoute(params.from, params.to, params.date)]);
+    const restoredTripType = params.tripType === 'RETURN' ? 'RETURN' : 'ONE_WAY';
+    const restoredRoutes = [createEmptyRoute(params.from, params.to, params.date)];
+
+    setTripType(restoredTripType);
+    setRoutes(restoredRoutes);
     if (params.returnDate) setReturnDate(params.returnDate);
     if (params.adults) setAdults(params.adults);
     if (params.children) setChildren(params.children);
@@ -1277,18 +1337,21 @@ const FlightsScreen = ({ navigation, route }) => {
     if (params.fareType) setFareType(params.fareType);
     if (params.connectionFilter) setConnectionFilter(params.connectionFilter);
     if (params.preferredAirlines) setPreferredAirlines(params.preferredAirlines);
-    pendingAutoSearchRef.current = true;
-  }, [route?.params]);
 
-  // Fires exactly once, right after the restore above has written routes -
-  // searchFlights reads routes (and the other restored state) fresh here
-  // since this effect runs after that render has committed.
-  useEffect(() => {
-    if (!pendingAutoSearchRef.current) return;
-    pendingAutoSearchRef.current = false;
-    searchFlights();
+    searchFlights(null, {
+      routes: restoredRoutes,
+      tripType: restoredTripType,
+      returnDate: params.returnDate || '',
+      adults: params.adults || adults,
+      children: params.children || children,
+      infants: params.infants || infants,
+      cabinClass: params.cabinClass || cabinClass,
+      fareType: params.fareType || fareType,
+      connectionFilter: params.connectionFilter || connectionFilter,
+      preferredAirlines: params.preferredAirlines || preferredAirlines,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routes]);
+  }, [route?.params]);
 
   // Tapping a date on the results-screen strip re-searches leg 0 on that
   // date - same behavior as MakeMyTrip's own date strip.
