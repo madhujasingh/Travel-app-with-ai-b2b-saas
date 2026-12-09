@@ -30,7 +30,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../constants/Colors';
 import API_CONFIG from '../config/api';
-import { findAirportByCode, searchAirports } from '../data/airports';
+import { findAirportByCode, findPopularCityMatch, searchAirports } from '../data/airports';
 import { AIRLINE_LOGOS } from '../data/airlineLogos';
 import { parseTripJackError } from '../utils/tripjackErrors';
 import { useAuth } from '../context/AuthContext';
@@ -56,10 +56,8 @@ const PASSENGER_FARE_TYPES = [
 ];
 
 const SORT_OPTIONS = [
-  { label: 'Best', value: 'BEST', icon: 'sparkles-outline' },
   { label: 'Cheapest', value: 'CHEAPEST', icon: 'cash-outline' },
   { label: 'Fastest', value: 'FASTEST', icon: 'flash-outline' },
-  { label: 'Earliest', value: 'EARLIEST', icon: 'time-outline' },
 ];
 
 // Four-hour-block time-of-day buckets, matching how every airline site slices
@@ -86,7 +84,6 @@ const STOPS_FILTERS = [
 const SORT_COMPARATORS = {
   CHEAPEST: (a, b) => a.price - b.price,
   FASTEST: (a, b) => (a.durationMinutes || 0) - (b.durationMinutes || 0),
-  EARLIEST: (a, b) => new Date(a.departureRaw || 0) - new Date(b.departureRaw || 0),
 };
 
 const createEmptyRoute = (from = '', to = '', travelDate = '') => ({
@@ -171,12 +168,29 @@ const MONTH_LABEL = new Intl.DateTimeFormat('en-US', {
 
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+// Matches the "City (CODE)" text chooseAirportSuggestion writes into the
+// field when a specific dropdown row is picked - lets that exact pick win
+// outright, rather than re-deriving a (possibly different) airport from the
+// display text alone. Without this, picking Goa-Mopa specifically silently
+// resolved to whatever "Goa" alone resolves to (see findPopularCityMatch).
+const EXPLICIT_CODE_SUFFIX = /\(([A-Z]{3})\)\s*$/;
+
 const resolveAirportCode = (value) => {
   const normalized = value.trim().toUpperCase();
   if (!normalized) return null;
 
+  const explicitMatch = normalized.match(EXPLICIT_CODE_SUFFIX);
+  if (explicitMatch && findAirportByCode(explicitMatch[1])) {
+    return explicitMatch[1];
+  }
+
+  // A well-known city wins over an incidental code collision - e.g. Goa-Mopa's
+  // city is literally "Goa", which also happens to be Genoa, Italy's code.
+  const popularCity = findPopularCityMatch(normalized);
+  if (popularCity) return popularCity.code;
+
   // A typed three-letter code wins outright - it is unambiguous, and several
-  // cities share a name with somewhere else's airport.
+  // (obscure, non-popular) cities share a name with somewhere else's airport.
   if (/^[A-Z]{3}$/.test(normalized) && findAirportByCode(normalized)) {
     return normalized;
   }
@@ -192,6 +206,36 @@ const resolveAirportCode = (value) => {
 };
 
 const getAirportSuggestions = (query) => searchAirports(query, 6);
+
+// Goa is the one city in regular use here with two separate airports (GOI -
+// Dabolim, GOX - Mopa/Manohar Intl) that TripJack has no combined city code
+// for - a search can only ever ask for one specific code at a time. Rather
+// than make the customer pick the right one and miss the other airport's
+// flights, any Goa leg fires a second, parallel search against the other
+// Goa airport and the two result sets are merged - see searchFlights.
+const GOA_AIRPORT_CODES = ['GOI', 'GOX'];
+const swapGoaAirportCode = (code) => {
+  if (code === 'GOI') return 'GOX';
+  if (code === 'GOX') return 'GOI';
+  return code;
+};
+// Returns a second set of routeInfos with every Goa leg pointed at the OTHER
+// Goa airport, or null if this search doesn't touch Goa at all - callers use
+// null to skip the extra request entirely for every non-Goa search.
+const buildGoaVariantRouteInfos = (routeInfos) => {
+  const touchesGoa = routeInfos.some(
+    (route) =>
+      GOA_AIRPORT_CODES.includes(route.fromCityOrAirport.code) ||
+      GOA_AIRPORT_CODES.includes(route.toCityOrAirport.code)
+  );
+  if (!touchesGoa) return null;
+
+  return routeInfos.map((route) => ({
+    ...route,
+    fromCityOrAirport: { code: swapGoaAirportCode(route.fromCityOrAirport.code) },
+    toCityOrAirport: { code: swapGoaAirportCode(route.toCityOrAirport.code) },
+  }));
+};
 
 // TripJack's segment city names come back inconsistently cased (e.g. "Navi
 // mumbai", "Delhi") - title-case each word so they read as proper names.
@@ -500,9 +544,21 @@ const buildFlightCartItem = ({ flights, reviewResponse, passengerCounts, markupA
   };
 };
 
+// TripJack sometimes splits fares for the exact same physical flight across
+// TWO SEPARATE trip entries in the same bucket (e.g. Value+Flexi in one trip,
+// Corporate in a sibling trip) rather than one trip with all fares in
+// totalPriceList - the per-trip collapsing below (see the fareOptions
+// comment) only merges fares within a single trip, so this showed up as the
+// same flight appearing once as a grouped card AND again as its own
+// single-fare card. Keyed on every segment's carrier+flight number+times, so
+// two trips are only merged when they are truly the same physical flight(s).
+const buildFlightFingerprint = (segments) =>
+  segments.map((s) => `${s?.fD?.aI?.code || ''}${s?.fD?.fN || ''}@${s?.dt || ''}-${s?.at || ''}`).join('>');
+
 const mapFlightsFromResponse = (data) => {
   const flattenedTrips = flattenTripBuckets(data?.searchResult?.tripInfos);
   const cards = [];
+  const cardByFingerprint = new Map();
 
   flattenedTrips.forEach(({ bucket, trip, tripIndex }) => {
     const segments = Array.isArray(trip?.sI) ? trip.sI : [];
@@ -567,6 +623,35 @@ const mapFlightsFromResponse = (data) => {
         msri: Array.isArray(priceOption?.msri) ? priceOption.msri : [],
       };
     });
+
+    const flightFingerprint = `${bucket}::${buildFlightFingerprint(primaryLegSegments)}::${additionalLegs
+      .map((legSegments) => buildFlightFingerprint(legSegments))
+      .join('||')}`;
+    const existingCard = cardByFingerprint.get(flightFingerprint);
+    if (existingCard) {
+      // Same physical flight as an earlier trip entry in this bucket - fold
+      // these fares into that card instead of duplicating it. Skip any fare
+      // whose id is already present (TripJack has been seen repeating the
+      // exact same fare across duplicate trip entries, not just splitting
+      // distinct ones).
+      const existingIds = new Set(existingCard.fareOptions.map((option) => option.id));
+      existingCard.fareOptions.push(...fareOptions.filter((option) => !existingIds.has(option.id)));
+      const bestIndex = existingCard.fareOptions.reduce(
+        (bestIdx, option, index) => (option.price < existingCard.fareOptions[bestIdx].price ? index : bestIdx),
+        0
+      );
+      existingCard.defaultFareIndex = bestIndex;
+      const bestFare = existingCard.fareOptions[bestIndex];
+      existingCard.price = bestFare.price;
+      existingCard.checkInBaggage = bestFare.checkInBaggage;
+      existingCard.cabinBaggage = bestFare.cabinBaggage;
+      existingCard.fareType = bestFare.fareType;
+      existingCard.fareTags = bestFare.fareTags;
+      existingCard.priceIds = bestFare.priceIds;
+      existingCard.passengerPricing = bestFare.passengerPricing;
+      return;
+    }
+
     const cheapestFareIndex = fareOptions.reduce(
       (bestIndex, option, index) => (option.price < fareOptions[bestIndex].price ? index : bestIndex),
       0
@@ -586,7 +671,7 @@ const mapFlightsFromResponse = (data) => {
       { maxMinutes: 0, airports: [] },
     );
 
-    cards.push({
+    const newCard = {
       id: `${bucket}-${tripIndex}-${firstSegment?.id}`,
       groupKey: bucket,
       airline: firstSegment?.fD?.aI?.name || 'Airline',
@@ -641,7 +726,9 @@ const mapFlightsFromResponse = (data) => {
       fareTags: defaultFare.fareTags,
       priceIds: defaultFare.priceIds,
       passengerPricing: defaultFare.passengerPricing,
-    });
+    };
+    cards.push(newCard);
+    cardByFingerprint.set(flightFingerprint, newCard);
   });
 
   return cards;
@@ -761,7 +848,7 @@ const FlightsScreen = ({ navigation }) => {
   const sell = (flight, base) =>
     Number(base || 0) +
     markupFor('FLIGHT', markupCategory(flight), Number(base || 0), 1, flight?.airlineCode);
-  const [sortBy, setSortBy] = useState('BEST');
+  const [sortBy, setSortBy] = useState('CHEAPEST');
   const [stopsFilter, setStopsFilter] = useState('ALL');
 
   // Result filters. Empty set = no constraint, so a fresh search shows
@@ -814,10 +901,12 @@ const FlightsScreen = ({ navigation }) => {
     rangeMode: false,
     pendingStart: null,
   });
-  // Fare-calendar prices for whichever leg the date picker above is
-  // currently open for - see FareCalendarService on the backend. Keyed by
-  // "YYYY-MM-DD"; a date missing from `fares` just shows no price hint.
-  const [calendarFares, setCalendarFares] = useState({ loading: false, fares: {} });
+  // Fare-strip prices for the results screen (post-search date strip) - see
+  // FareCalendarService on the backend and renderDateStrip below. Keyed by
+  // "YYYY-MM-DD"; a date missing from `dateStripFares` is still loading, a
+  // present-but-null value means that date genuinely had no fares.
+  const [dateStripDates, setDateStripDates] = useState([]);
+  const [dateStripFares, setDateStripFares] = useState({});
 
   const updateRoute = (index, key, value) => {
     setRoutes((currentRoutes) =>
@@ -828,7 +917,11 @@ const FlightsScreen = ({ navigation }) => {
   };
 
   const chooseAirportSuggestion = (index, field, option) => {
-    updateRoute(index, field, option.city);
+    // Carries the exact code the customer tapped, not just the city name -
+    // several cities (Goa, London, ...) have more than one airport sharing
+    // the same city string, so the bare city name alone can't tell GOI and
+    // GOX apart afterwards. resolveAirportCode reads the "(CODE)" back out.
+    updateRoute(index, field, `${option.city} (${option.code})`);
     setAirportSuggestFor(null);
   };
 
@@ -891,6 +984,12 @@ const FlightsScreen = ({ navigation }) => {
 
       if (!fromCode || !toCode) {
         throw new Error('Use supported cities or 3-letter airport codes for every route.');
+      }
+
+      // Catch this before the round trip to TripJack (error 1005) rather
+      // than surfacing their raw "Origin and Destination can't be same" text.
+      if (fromCode === toCode) {
+        throw new Error('Origin and destination can\'t be the same - pick a different city to fly to.');
       }
 
       if (!travelDate) {
@@ -962,7 +1061,85 @@ const FlightsScreen = ({ navigation }) => {
     return tokens.map((code) => ({ code }));
   };
 
-  const searchFlights = async () => {
+  // Runs `worker` over `items` with at most `limit` in flight at once - used
+  // to fetch the date strip's ~15 dates without bursting the backend/
+  // TripJack the way an unthrottled Promise.all would (see
+  // FareCalendarService's own concurrency cap on the backend for the same
+  // reasoning - this mirrors it client-side).
+  const runWithConcurrency = async (items, limit, worker) => {
+    let cursor = 0;
+    const lanes = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (cursor < items.length) {
+        const item = items[cursor];
+        cursor += 1;
+        await worker(item);
+      }
+    });
+    await Promise.all(lanes);
+  };
+
+  // Results-screen date strip (MakeMyTrip-style): shows the ±7-day window
+  // immediately as empty/loading cells (the dates themselves are known
+  // instantly - only the prices are async), then fills each price in as its
+  // own TripJack call resolves. TripJack has no bulk fare-calendar API, so
+  // there's no way to get the whole strip back in one fast call - this is
+  // what makes it feel responsive despite that: something appears at once,
+  // and results stream in over the next couple of seconds instead of one
+  // long blocking wait.
+  const loadDateStrip = async (fromCode, toCode, centerDate) => {
+    const dates = [];
+    for (let offset = -7; offset <= 7; offset += 1) {
+      const date = new Date(centerDate);
+      date.setDate(date.getDate() + offset);
+      if (date >= today) dates.push(date);
+    }
+    setDateStripDates(dates);
+    setDateStripFares({});
+
+    if (!fromCode || !toCode) return;
+
+    const adultCount = String(Number(adults || 0) || 1);
+    const childCount = String(Number(children || 0));
+    const infantCount = String(Number(infants || 0));
+    const modifiers = buildSearchModifiers();
+
+    await runWithConcurrency(dates, 3, async (date) => {
+      const key = dateKey(date);
+      try {
+        const response = await fetch(`${API_CONFIG.BASE_URL}/flights/fare-calendar`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fromCode,
+            toCode,
+            centerDate: key,
+            daysBefore: 0,
+            daysAfter: 0,
+            cabinClass,
+            adults: adultCount,
+            children: childCount,
+            infants: infantCount,
+            ...modifiers,
+          }),
+        });
+        const data = await response.json();
+        setDateStripFares((prev) => ({ ...prev, [key]: response.ok ? data?.fares?.[key] ?? null : null }));
+      } catch {
+        setDateStripFares((prev) => ({ ...prev, [key]: null }));
+      }
+    });
+  };
+
+  // dateOverride (a JS Date), when passed, re-searches leg 0 on that date
+  // instead of whatever's currently in routes[0].travelDate - used when the
+  // results-screen date strip is tapped, without making the caller update
+  // state and wait a render cycle first. Several callers pass this function
+  // straight to onPress/onSearch, which invokes it with the gesture event as
+  // the first argument - so a plain truthy check isn't enough, this has to
+  // actually confirm it's a real Date before trusting it as one.
+  const searchFlights = async (dateOverrideArg = null) => {
+    const dateOverride =
+      dateOverrideArg instanceof Date && !Number.isNaN(dateOverrideArg.getTime()) ? dateOverrideArg : null;
     setAirportSuggestFor(null);
     const adultCount = Number(adults || 0);
     const childCount = Number(children || 0);
@@ -991,6 +1168,9 @@ const FlightsScreen = ({ navigation }) => {
 
     try {
       const routeInfos = buildRouteInfos();
+      if (dateOverride && routeInfos[0]) {
+        routeInfos[0].travelDate = dateKey(dateOverride);
+      }
       const payload = {
         searchQuery: {
           cabinClass,
@@ -1009,12 +1189,20 @@ const FlightsScreen = ({ navigation }) => {
         payload.searchQuery.preferredAirline = preferredAirlinePayload;
       }
 
+      // Fired in parallel, not awaited - the date strip fills in over the
+      // next couple seconds on its own and never delays these results.
+      loadDateStrip(
+        routeInfos[0]?.fromCityOrAirport?.code,
+        routeInfos[0]?.toCityOrAirport?.code,
+        dateOverride || parseDisplayDate(routes[0]?.travelDate) || today
+      );
+
       setLoading(true);
       setSearched(true);
       setReviewedFare(null);
       setSelectedByGroup({});
       setActiveGroupKey(null);
-      setSortBy('BEST');
+      setSortBy('CHEAPEST');
       setStopsFilter('ALL');
       // Facets are derived from the previous result set, so carrying filters
       // across a new search would silently hide everything.
@@ -1032,20 +1220,39 @@ const FlightsScreen = ({ navigation }) => {
       setArrAirports(new Set());
       setFlightNoQuery('');
 
-      console.log('[search] REQUEST', JSON.stringify(payload));
-      const response = await fetch(`${API_CONFIG.BASE_URL}/flights/search`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const runOneSearch = async (routeInfosToUse, tag) => {
+        const requestPayload = {
+          searchQuery: { ...payload.searchQuery, routeInfos: routeInfosToUse },
+        };
+        console.log(`[search] REQUEST${tag}`, JSON.stringify(requestPayload));
+        const response = await fetch(`${API_CONFIG.BASE_URL}/flights/search`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestPayload),
+        });
 
-      const data = await response.json();
-      console.log('[search] RESPONSE', JSON.stringify(data));
-      if (!response.ok) {
-        throw new Error(data?.message || 'Unable to search flights right now.');
-      }
+        const data = await response.json();
+        console.log(`[search] RESPONSE${tag}`, JSON.stringify(data));
+        if (!response.ok) {
+          throw new Error(data?.message || 'Unable to search flights right now.');
+        }
 
-      const results = mapFlightsFromResponse(data);
+        return mapFlightsFromResponse(data);
+      };
+
+      // Goa's two airports have no combined TripJack city code - see
+      // buildGoaVariantRouteInfos. Every other city searches exactly as
+      // before: one request, no behavior change.
+      const goaVariantRouteInfos = buildGoaVariantRouteInfos(routeInfos);
+      const results = goaVariantRouteInfos
+        ? (
+            await Promise.all([
+              runOneSearch(routeInfos, ''),
+              runOneSearch(goaVariantRouteInfos, ' (other Goa airport)'),
+            ])
+          ).flat()
+        : await runOneSearch(routeInfos, '');
+
       setFlights(results);
       setShowFilters(results.length === 0);
     } catch (error) {
@@ -1054,6 +1261,78 @@ const FlightsScreen = ({ navigation }) => {
     } finally {
       setLoading(false);
     }
+  };
+
+  // Tapping a date on the results-screen strip re-searches leg 0 on that
+  // date - same behavior as MakeMyTrip's own date strip.
+  const selectDateStripDate = (date) => {
+    updateRoute(0, 'travelDate', formatDateForDisplay(date));
+    // A round trip's return date can't be before its departure - same-day is
+    // fine (existing calendar logic already allows it), so only bump the
+    // return date forward when the newly picked departure would land after it.
+    if (tripType === 'RETURN') {
+      const currentReturn = parseDisplayDate(returnDate);
+      if (!currentReturn || currentReturn < date) {
+        setReturnDate(formatDateForDisplay(date));
+      }
+    }
+    searchFlights(date);
+  };
+
+  const renderDateStrip = () => {
+    if (!searched || dateStripDates.length === 0) return null;
+    const activeDate = parseDisplayDate(routes[0]?.travelDate) || today;
+
+    return (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.dateStrip}
+        contentContainerStyle={styles.dateStripContent}
+      >
+        {dateStripDates.map((date) => {
+          const key = dateKey(date);
+          const isActive = isSameDay(date, activeDate);
+          const hasResolved = Object.prototype.hasOwnProperty.call(dateStripFares, key);
+          const price = dateStripFares[key];
+          const isCheapest = price != null && dateStripFareMin != null && price === dateStripFareMin;
+          const isExpensive =
+            price != null &&
+            dateStripFareMax != null &&
+            dateStripFareMin !== dateStripFareMax &&
+            price >= dateStripFareMin + (dateStripFareMax - dateStripFareMin) * 0.66;
+
+          return (
+            <TouchableOpacity
+              key={key}
+              style={[styles.dateStripCell, isActive && styles.dateStripCellActive]}
+              onPress={() => selectDateStripDate(date)}
+            >
+              <Text style={[styles.dateStripDay, isActive && styles.dateStripDayActive]} numberOfLines={1}>
+                {date.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' })}
+              </Text>
+              {!hasResolved ? (
+                <ActivityIndicator size="small" color={isActive ? Colors.secondary : Colors.primary} />
+              ) : price != null ? (
+                <Text
+                  style={[
+                    styles.dateStripPrice,
+                    isCheapest && !isActive && styles.dateStripPriceCheap,
+                    isExpensive && !isActive && styles.dateStripPriceExpensive,
+                    isActive && styles.dateStripPriceActive,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {formatCompactPrice(price)}
+                </Text>
+              ) : (
+                <Text style={[styles.dateStripPriceMuted, isActive && styles.dateStripPriceActive]}>--</Text>
+              )}
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+    );
   };
 
   // Groups mirror the search response buckets (ONWARD/RETURN, or numeric multi-city
@@ -1872,42 +2151,6 @@ const FlightsScreen = ({ navigation }) => {
     if (type === 'infants') setInfants(String(next.infants));
   };
 
-  // Fetched once per calendar open, centered on the date the picker opened
-  // to - not re-fetched on every month-navigation tap, so opening the
-  // calendar never costs more than one backend round trip (which itself
-  // fans out to a capped-concurrency window server-side, see
-  // FareCalendarService). Silently shows a plain calendar (no prices) if the
-  // leg's airports aren't resolved yet or the request fails.
-  const fetchCalendarFares = async (fromCode, toCode, centerDate) => {
-    if (!fromCode || !toCode) {
-      setCalendarFares({ loading: false, fares: {} });
-      return;
-    }
-    setCalendarFares({ loading: true, fares: {} });
-    try {
-      const response = await fetch(`${API_CONFIG.BASE_URL}/flights/fare-calendar`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fromCode,
-          toCode,
-          centerDate: dateKey(centerDate),
-          daysBefore: 7,
-          daysAfter: 7,
-          cabinClass,
-          adults: String(Number(adults || 0) || 1),
-          children: String(Number(children || 0)),
-          infants: String(Number(infants || 0)),
-          ...buildSearchModifiers(),
-        }),
-      });
-      const data = await response.json();
-      setCalendarFares({ loading: false, fares: response.ok ? data?.fares || {} : {} });
-    } catch {
-      setCalendarFares({ loading: false, fares: {} });
-    }
-  };
-
   const openCalendar = ({ target, routeIndex = null, currentValue = '', rangeMode = false }) => {
     setAirportSuggestFor(null);
     const parsedDate = parseDisplayDate(currentValue);
@@ -1922,14 +2165,6 @@ const FlightsScreen = ({ navigation }) => {
       rangeMode,
       pendingStart: null,
     });
-
-    // A Return-date pick prices the reverse leg (to -> from); a Departure/
-    // multi-city leg pick prices that route's own from -> to.
-    const legFrom =
-      target === 'return' ? resolveAirportCode(routes[0]?.to || '') : resolveAirportCode(routes[routeIndex]?.from || '');
-    const legTo =
-      target === 'return' ? resolveAirportCode(routes[0]?.from || '') : resolveAirportCode(routes[routeIndex]?.to || '');
-    fetchCalendarFares(legFrom, legTo, safeDate);
   };
 
   const closeCalendar = () => {
@@ -2009,12 +2244,13 @@ const FlightsScreen = ({ navigation }) => {
   const canGoToPreviousMonth =
     startOfMonth(calendarState.month) > startOfMonth(calendarMinDate);
   const calendarDays = buildCalendarDays(calendarState.month);
-  // Cheap/average/expensive tiers are relative to THIS window's own spread,
-  // not a fixed rupee threshold - a ₹3k Delhi-Mumbai fare and a ₹30k
-  // international one should each color-code sensibly against their own range.
-  const calendarFareValues = Object.values(calendarFares.fares);
-  const calendarFareMin = calendarFareValues.length ? Math.min(...calendarFareValues) : null;
-  const calendarFareMax = calendarFareValues.length ? Math.max(...calendarFareValues) : null;
+  // Cheap/average/expensive tiers for the results-screen date strip are
+  // relative to THIS strip's own spread, not a fixed rupee threshold - a
+  // ₹3k Delhi-Mumbai fare and a ₹30k international one should each
+  // color-code sensibly against their own range.
+  const dateStripFareValues = Object.values(dateStripFares).filter((value) => value != null);
+  const dateStripFareMin = dateStripFareValues.length ? Math.min(...dateStripFareValues) : null;
+  const dateStripFareMax = dateStripFareValues.length ? Math.max(...dateStripFareValues) : null;
 
   // Round trips get a side-by-side Onward/Return comparison instead of the
   // tap-a-chip-to-switch single list every other trip type uses - with only
@@ -2626,7 +2862,12 @@ const FlightsScreen = ({ navigation }) => {
     const route = routes[index] || {};
     const isSuggesting =
       airportSuggestFor?.routeIndex === index && airportSuggestFor?.field === field;
-    const suggestions = isSuggesting ? getAirportSuggestions(route[field]) : [];
+    // Drop whichever airport is already picked on the other side of this
+    // route from the list, so people can't pick Patna-to-Patna to begin with.
+    const otherCode = resolveAirportCode(route[field === 'from' ? 'to' : 'from'] || '');
+    const suggestions = isSuggesting
+      ? getAirportSuggestions(route[field]).filter((option) => option.code !== otherCode)
+      : [];
 
     return (
       <View style={styles.webFieldWrap}>
@@ -2852,6 +3093,8 @@ const FlightsScreen = ({ navigation }) => {
         </TouchableOpacity>
       ) : null}
 
+      {!showFilters && searched ? renderDateStrip() : null}
+
       {showFilters && !useWebPanel ? (
         <>
       <View style={styles.formSurface}>
@@ -2927,7 +3170,11 @@ const FlightsScreen = ({ navigation }) => {
               </View>
 
               {airportSuggestFor?.routeIndex === index ? (() => {
-                const suggestions = getAirportSuggestions(route[airportSuggestFor.field]);
+                const otherField = airportSuggestFor.field === 'from' ? 'to' : 'from';
+                const otherCode = resolveAirportCode(route[otherField] || '');
+                const suggestions = getAirportSuggestions(route[airportSuggestFor.field]).filter(
+                  (option) => option.code !== otherCode
+                );
                 if (!suggestions.length) return null;
                 return (
                   <View style={styles.airportSuggestBox}>
@@ -3274,6 +3521,7 @@ const FlightsScreen = ({ navigation }) => {
               title="Flight Booking"
               subtitle="Compare fares across airlines and find the best price for your trip."
               activeProduct="flights"
+              tightBottom
             >
               {renderWebSearchPanel()}
             </WebHero>
@@ -3581,33 +3829,11 @@ const FlightsScreen = ({ navigation }) => {
               ))}
             </View>
 
-            {calendarFares.loading || calendarFareValues.length > 0 ? (
-              <View style={styles.calendarFareHint}>
-                {calendarFares.loading ? (
-                  <>
-                    <ActivityIndicator size="small" color={Colors.primary} />
-                    <Text style={styles.calendarFareHintText}>Checking prices for nearby dates...</Text>
-                  </>
-                ) : (
-                  <Text style={styles.calendarFareHintText}>
-                    Estimated fares for this route, {'±'}7 days - actual price is confirmed on search.
-                  </Text>
-                )}
-              </View>
-            ) : null}
-
             <View style={styles.calendarGrid}>
               {calendarDays.map((date) => {
                 const isCurrentMonth = date.getMonth() === calendarState.month.getMonth();
                 const isPast = date < calendarMinDate;
                 const isSelected = isSameDay(date, calendarState.selected);
-                const farePrice = calendarFares.fares[dateKey(date)];
-                const isCheapest = farePrice != null && calendarFareMin != null && farePrice === calendarFareMin;
-                const isExpensive =
-                  farePrice != null &&
-                  calendarFareMax != null &&
-                  calendarFareMin !== calendarFareMax &&
-                  farePrice >= calendarFareMin + (calendarFareMax - calendarFareMin) * 0.66;
 
                 return (
                   <TouchableOpacity
@@ -3630,19 +3856,6 @@ const FlightsScreen = ({ navigation }) => {
                     >
                       {date.getDate()}
                     </Text>
-                    {farePrice != null && isCurrentMonth && !isPast ? (
-                      <Text
-                        style={[
-                          styles.calendarDayPrice,
-                          isCheapest && styles.calendarDayPriceCheap,
-                          isExpensive && styles.calendarDayPriceExpensive,
-                          isSelected && styles.calendarDayPriceSelected,
-                        ]}
-                        numberOfLines={1}
-                      >
-                        {formatCompactPrice(farePrice)}
-                      </Text>
-                    ) : null}
                   </TouchableOpacity>
                 );
               })}
@@ -5102,6 +5315,54 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.primary,
   },
+  dateStrip: {
+    marginTop: 10,
+  },
+  dateStripContent: {
+    paddingHorizontal: 2,
+    paddingBottom: 4,
+  },
+  dateStripCell: {
+    minWidth: 76,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    marginRight: 8,
+    borderRadius: 12,
+    backgroundColor: '#F4F6F9',
+  },
+  dateStripCellActive: {
+    backgroundColor: Colors.primary,
+  },
+  dateStripDay: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: Colors.textLight,
+    marginBottom: 4,
+  },
+  dateStripDayActive: {
+    color: Colors.secondary,
+  },
+  dateStripPrice: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: Colors.text,
+  },
+  dateStripPriceCheap: {
+    color: Colors.success,
+  },
+  dateStripPriceExpensive: {
+    color: '#C24A4A',
+  },
+  dateStripPriceActive: {
+    color: Colors.secondary,
+  },
+  dateStripPriceMuted: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.textMuted,
+  },
   reviewCard: {
     backgroundColor: '#FFF9F4',
     borderRadius: 24,
@@ -5372,8 +5633,7 @@ const styles = StyleSheet.create({
   },
   calendarDay: {
     width: '14.28%',
-    minHeight: 46,
-    paddingVertical: 5,
+    aspectRatio: 1,
     justifyContent: 'center',
     alignItems: 'center',
     borderRadius: 16,
@@ -5398,32 +5658,6 @@ const styles = StyleSheet.create({
   },
   calendarDayTextSelected: {
     color: Colors.secondary,
-  },
-  calendarDayPrice: {
-    fontSize: 9.5,
-    fontWeight: '600',
-    marginTop: 1,
-    color: Colors.textMuted,
-  },
-  calendarDayPriceCheap: {
-    color: Colors.success,
-  },
-  calendarDayPriceExpensive: {
-    color: '#C24A4A',
-  },
-  calendarDayPriceSelected: {
-    color: Colors.secondary,
-    opacity: 0.85,
-  },
-  calendarFareHint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  calendarFareHintText: {
-    fontSize: 12,
-    color: Colors.textMuted,
-    marginLeft: 6,
   },
   calendarHint: {
     marginTop: 10,
