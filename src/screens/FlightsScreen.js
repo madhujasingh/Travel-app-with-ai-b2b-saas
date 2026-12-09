@@ -207,36 +207,6 @@ const resolveAirportCode = (value) => {
 
 const getAirportSuggestions = (query) => searchAirports(query, 6);
 
-// Goa is the one city in regular use here with two separate airports (GOI -
-// Dabolim, GOX - Mopa/Manohar Intl) that TripJack has no combined city code
-// for - a search can only ever ask for one specific code at a time. Rather
-// than make the customer pick the right one and miss the other airport's
-// flights, any Goa leg fires a second, parallel search against the other
-// Goa airport and the two result sets are merged - see searchFlights.
-const GOA_AIRPORT_CODES = ['GOI', 'GOX'];
-const swapGoaAirportCode = (code) => {
-  if (code === 'GOI') return 'GOX';
-  if (code === 'GOX') return 'GOI';
-  return code;
-};
-// Returns a second set of routeInfos with every Goa leg pointed at the OTHER
-// Goa airport, or null if this search doesn't touch Goa at all - callers use
-// null to skip the extra request entirely for every non-Goa search.
-const buildGoaVariantRouteInfos = (routeInfos) => {
-  const touchesGoa = routeInfos.some(
-    (route) =>
-      GOA_AIRPORT_CODES.includes(route.fromCityOrAirport.code) ||
-      GOA_AIRPORT_CODES.includes(route.toCityOrAirport.code)
-  );
-  if (!touchesGoa) return null;
-
-  return routeInfos.map((route) => ({
-    ...route,
-    fromCityOrAirport: { code: swapGoaAirportCode(route.fromCityOrAirport.code) },
-    toCityOrAirport: { code: swapGoaAirportCode(route.toCityOrAirport.code) },
-  }));
-};
-
 // TripJack's segment city names come back inconsistently cased (e.g. "Navi
 // mumbai", "Delhi") - title-case each word so they read as proper names.
 const titleCaseCityName = (value) => {
@@ -1220,39 +1190,25 @@ const FlightsScreen = ({ navigation }) => {
       setArrAirports(new Set());
       setFlightNoQuery('');
 
-      const runOneSearch = async (routeInfosToUse, tag) => {
-        const requestPayload = {
-          searchQuery: { ...payload.searchQuery, routeInfos: routeInfosToUse },
-        };
-        console.log(`[search] REQUEST${tag}`, JSON.stringify(requestPayload));
-        const response = await fetch(`${API_CONFIG.BASE_URL}/flights/search`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestPayload),
-        });
+      console.log('[search] REQUEST', JSON.stringify(payload));
+      const response = await fetch(`${API_CONFIG.BASE_URL}/flights/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
 
-        const data = await response.json();
-        console.log(`[search] RESPONSE${tag}`, JSON.stringify(data));
-        if (!response.ok) {
-          throw new Error(data?.message || 'Unable to search flights right now.');
-        }
+      const data = await response.json();
+      console.log('[search] RESPONSE', JSON.stringify(data));
+      if (!response.ok) {
+        throw new Error(data?.message || 'Unable to search flights right now.');
+      }
 
-        return mapFlightsFromResponse(data);
-      };
-
-      // Goa's two airports have no combined TripJack city code - see
-      // buildGoaVariantRouteInfos. Every other city searches exactly as
-      // before: one request, no behavior change.
-      const goaVariantRouteInfos = buildGoaVariantRouteInfos(routeInfos);
-      const results = goaVariantRouteInfos
-        ? (
-            await Promise.all([
-              runOneSearch(routeInfos, ''),
-              runOneSearch(goaVariantRouteInfos, ' (other Goa airport)'),
-            ])
-          ).flat()
-        : await runOneSearch(routeInfos, '');
-
+      // TripJack already treats Goa's two airports (GOI/GOX) as one market -
+      // searching either code natively returns flights landing at both, so
+      // this needs no extra client-side merging (verified live: searching
+      // GOI alone already included GOX-arrival flights and vice versa;
+      // firing a second search and concatenating just produced duplicates).
+      const results = mapFlightsFromResponse(data);
       setFlights(results);
       setShowFilters(results.length === 0);
     } catch (error) {
