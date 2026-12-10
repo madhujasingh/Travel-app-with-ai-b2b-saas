@@ -4151,10 +4151,11 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    // Extremely light blue-gray rather than the app's default warm
-    // off-white - this screen's premium travel-booking redesign leans on a
-    // blue+orange palette instead of the usual all-orange one.
-    backgroundColor: '#F7FAFC',
+    // Matches every other product screen's background (Hotels, Activities,
+    // Cabs, TripSafe) - this used to be a distinct light blue-gray, which
+    // read as an inconsistent "blank white page" against the warm off-white
+    // every other tab scrolls to underneath its hero/search panel.
+    backgroundColor: Colors.background,
   },
   // Without an explicit flex here, react-native-web sizes the FlatList to its
   // content instead of the available screen height, so it never becomes a
