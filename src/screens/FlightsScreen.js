@@ -207,6 +207,42 @@ const resolveAirportCode = (value) => {
 
 const getAirportSuggestions = (query) => searchAirports(query, 6);
 
+// Goa is the one city in regular use here with two separate airports (GOI -
+// Dabolim, GOX - Mopa/Manohar Intl) that TripJack has no combined city code
+// for - a search can only ever ask for one specific code at a time.
+// TripJack's own inventory sometimes includes flights to the OTHER Goa
+// airport in a single-code search's results, but not reliably or
+// completely (confirmed live: a GOI-only search and a GOX-only search for
+// the same route/date came back with different counts, 13 vs 15 - neither
+// one is a superset of the other). So any Goa leg fires a second, parallel
+// search against the other Goa airport, and the two result sets are merged
+// - see mergeSearchResponses, which dedupes the flights every TripJack
+// response did cover in common so neither airport's results get dropped
+// and nothing shows up twice.
+const GOA_AIRPORT_CODES = ['GOI', 'GOX'];
+const swapGoaAirportCode = (code) => {
+  if (code === 'GOI') return 'GOX';
+  if (code === 'GOX') return 'GOI';
+  return code;
+};
+// Returns a second set of routeInfos with every Goa leg pointed at the OTHER
+// Goa airport, or null if this search doesn't touch Goa at all - callers use
+// null to skip the extra request entirely for every non-Goa search.
+const buildGoaVariantRouteInfos = (routeInfos) => {
+  const touchesGoa = routeInfos.some(
+    (route) =>
+      GOA_AIRPORT_CODES.includes(route.fromCityOrAirport.code) ||
+      GOA_AIRPORT_CODES.includes(route.toCityOrAirport.code)
+  );
+  if (!touchesGoa) return null;
+
+  return routeInfos.map((route) => ({
+    ...route,
+    fromCityOrAirport: { code: swapGoaAirportCode(route.fromCityOrAirport.code) },
+    toCityOrAirport: { code: swapGoaAirportCode(route.toCityOrAirport.code) },
+  }));
+};
+
 // TripJack's segment city names come back inconsistently cased (e.g. "Navi
 // mumbai", "Delhi") - title-case each word so they read as proper names.
 const titleCaseCityName = (value) => {
@@ -524,6 +560,37 @@ const buildFlightCartItem = ({ flights, reviewResponse, passengerCounts, markupA
 // two trips are only merged when they are truly the same physical flight(s).
 const buildFlightFingerprint = (segments) =>
   segments.map((s) => `${s?.fD?.aI?.code || ''}${s?.fD?.fN || ''}@${s?.dt || ''}-${s?.at || ''}`).join('>');
+
+// Merges two TripJack search responses bucket-by-bucket (ONWARD/RETURN/...),
+// dropping any trip from `secondary` whose fingerprint already appeared in
+// `primary` - reuses buildFlightFingerprint above since "the same physical
+// flight" needs to mean the same thing in both places. Used only for a Goa
+// leg's second, other-airport search (see buildGoaVariantRouteInfos); every
+// other search passes `secondary` as null and gets `primary` back untouched.
+const mergeSearchResponses = (primary, secondary) => {
+  if (!secondary) return primary;
+
+  const primaryTrips = primary?.searchResult?.tripInfos || {};
+  const secondaryTrips = secondary?.searchResult?.tripInfos || {};
+  const bucketKeys = new Set([...Object.keys(primaryTrips), ...Object.keys(secondaryTrips)]);
+  const mergedTripInfos = {};
+
+  bucketKeys.forEach((bucket) => {
+    const primaryList = Array.isArray(primaryTrips[bucket]) ? primaryTrips[bucket] : [];
+    const secondaryList = Array.isArray(secondaryTrips[bucket]) ? secondaryTrips[bucket] : [];
+    const seen = new Set(primaryList.map((trip) => buildFlightFingerprint(trip?.sI || [])));
+    const extra = secondaryList.filter((trip) => !seen.has(buildFlightFingerprint(trip?.sI || [])));
+    mergedTripInfos[bucket] = [...primaryList, ...extra];
+  });
+
+  return {
+    ...primary,
+    searchResult: {
+      ...primary?.searchResult,
+      tripInfos: mergedTripInfos,
+    },
+  };
+};
 
 const mapFlightsFromResponse = (data) => {
   const flattenedTrips = flattenTripBuckets(data?.searchResult?.tripInfos);
@@ -1237,25 +1304,35 @@ const FlightsScreen = ({ navigation, route }) => {
       setArrAirports(new Set());
       setFlightNoQuery('');
 
-      console.log('[search] REQUEST', JSON.stringify(payload));
-      const response = await fetch(`${API_CONFIG.BASE_URL}/flights/search`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const runOneSearch = async (routeInfosToUse, tag) => {
+        const requestPayload = { searchQuery: { ...payload.searchQuery, routeInfos: routeInfosToUse } };
+        console.log(`[search] REQUEST${tag}`, JSON.stringify(requestPayload));
+        const res = await fetch(`${API_CONFIG.BASE_URL}/flights/search`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestPayload),
+        });
+        const json = await res.json();
+        console.log(`[search] RESPONSE${tag}`, JSON.stringify(json));
+        if (!res.ok) {
+          throw new Error(json?.message || 'Unable to search flights right now.');
+        }
+        return json;
+      };
 
-      const data = await response.json();
-      console.log('[search] RESPONSE', JSON.stringify(data));
-      if (!response.ok) {
-        throw new Error(data?.message || 'Unable to search flights right now.');
-      }
+      const data = await runOneSearch(routeInfos, '');
 
-      // TripJack already treats Goa's two airports (GOI/GOX) as one market -
-      // searching either code natively returns flights landing at both, so
-      // this needs no extra client-side merging (verified live: searching
-      // GOI alone already included GOX-arrival flights and vice versa;
-      // firing a second search and concatenating just produced duplicates).
-      const results = mapFlightsFromResponse(data);
+      // Goa's two airports (GOI/GOX) have no combined TripJack city code,
+      // and TripJack's own per-airport results overlap only partially (see
+      // buildGoaVariantRouteInfos) - search the other one too and merge,
+      // deduping the flights both searches happened to cover in common.
+      // Every other city skips this entirely (goaVariantRouteInfos is null).
+      const goaVariantRouteInfos = buildGoaVariantRouteInfos(routeInfos);
+      const mergedData = goaVariantRouteInfos
+        ? mergeSearchResponses(data, await runOneSearch(goaVariantRouteInfos, ' (other Goa airport)'))
+        : data;
+
+      const results = mapFlightsFromResponse(mergedData);
       setFlights(results);
       setShowFilters(results.length === 0);
     } catch (error) {
