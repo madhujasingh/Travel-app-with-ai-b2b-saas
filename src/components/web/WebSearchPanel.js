@@ -138,13 +138,24 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 18 },
     shadowOpacity: 0.3,
     shadowRadius: 40,
+    // Establishes the stacking context the zIndex values below actually need -
+    // on web, z-index is a no-op on a statically-positioned element, which
+    // every view here was until now. Without this, the panel's own stacking
+    // order fell back to plain document order regardless of the zIndex
+    // values, so the chips/secondary row (rendered after fieldRow) painted
+    // over an open autocomplete dropdown instead of under it - the dropdown
+    // still showed its first row or so (whatever fit above where the next
+    // row's content began), with the rest hidden under opaque siblings.
+    position: 'relative',
   },
   fieldRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 12,
     // A field's autocomplete dropdown is absolutely positioned and must paint
-    // over the chips row below it, which comes later in document order.
+    // over the chips row below it, which comes later in document order -
+    // position is required for zIndex to do anything at all on web.
+    position: 'relative',
     zIndex: 20,
   },
   searchButton: {
@@ -180,6 +191,7 @@ const styles = StyleSheet.create({
   },
   stack: {
     gap: 12,
+    position: 'relative',
     zIndex: 20,
   },
   stackAction: {
@@ -218,6 +230,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     flexWrap: 'wrap',
     gap: 12,
+    position: 'relative',
     zIndex: 10,
   },
   chipRow: {
@@ -225,6 +238,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 10,
+    position: 'relative',
     zIndex: 1,
   },
   chipRowLabel: {
