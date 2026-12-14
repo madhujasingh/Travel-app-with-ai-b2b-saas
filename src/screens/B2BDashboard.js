@@ -12,12 +12,37 @@ import {
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Colors } from '../constants/Colors';
 import { useAuth } from '../context/AuthContext';
 import API_CONFIG from '../config/api';
 import usePolling from '../hooks/usePolling';
 
 const INCOMING_REQUESTS_POLL_INTERVAL_MS = 20000;
+
+// A deliberately neutral palette local to this screen only - the shared
+// Colors.js orange/peach theme is the customer-facing brand identity, but an
+// operator-facing admin console reads as more professional in slate + a
+// single muted accent, the way Stripe/Linear-style dashboards look rather
+// than a consumer app. Scoped here so customer screens are untouched.
+const ADMIN = {
+  bg: '#F3F4F6',
+  headerBg: '#0F172A',
+  headerBorder: '#1E293B',
+  card: '#FFFFFF',
+  border: '#E5E7EB',
+  text: '#111827',
+  textMuted: '#6B7280',
+  textLight: '#4B5563',
+  accent: '#2563EB',
+  accentSoft: '#EFF6FF',
+  slate: '#334155',
+  slateSoft: '#F1F5F9',
+  success: '#059669',
+  successSoft: '#ECFDF5',
+  warning: '#D97706',
+  warningSoft: '#FFFBEB',
+  danger: '#DC2626',
+  dangerSoft: '#FEF2F2',
+};
 
 const timeAgo = (isoDate) => {
   if (!isoDate) return '';
@@ -212,30 +237,30 @@ const B2BDashboard = ({ navigation }) => {
     >
       <View style={styles.requestHeader}>
         <View style={styles.requestTitleRow}>
-          <Ionicons name="location-outline" size={18} color={Colors.primary} />
+          <Ionicons name="location-outline" size={18} color={ADMIN.accent} />
           <Text style={styles.requestDestination}>{item.destination || 'General request'}</Text>
         </View>
-        <View style={[styles.statusBadge, { backgroundColor: '#E3F2FD' }]}>
-          <Text style={[styles.statusText, { color: '#1976D2' }]}>New</Text>
+        <View style={[styles.statusBadge, { backgroundColor: ADMIN.accentSoft }]}>
+          <Text style={[styles.statusText, { color: ADMIN.accent }]}>New</Text>
         </View>
       </View>
 
       <View style={styles.requestDetails}>
         {item.numberOfPeople ? (
           <View style={styles.requestDetailRow}>
-            <Ionicons name="people-outline" size={14} color={Colors.textLight} />
+            <Ionicons name="people-outline" size={14} color={ADMIN.textMuted} />
             <Text style={styles.requestDetailText}>{item.numberOfPeople} Travelers</Text>
           </View>
         ) : null}
         {item.budget ? (
           <View style={styles.requestDetailRow}>
-            <Ionicons name="cash-outline" size={14} color={Colors.textLight} />
+            <Ionicons name="cash-outline" size={14} color={ADMIN.textMuted} />
             <Text style={styles.requestDetailText}>Budget: {item.budget}</Text>
           </View>
         ) : null}
         {item.summary ? (
           <View style={styles.requestDetailRow}>
-            <Ionicons name="document-text-outline" size={14} color={Colors.textLight} />
+            <Ionicons name="document-text-outline" size={14} color={ADMIN.textMuted} />
             <Text style={styles.requestDetailText} numberOfLines={1}>
               {item.summary}
             </Text>
@@ -245,188 +270,144 @@ const B2BDashboard = ({ navigation }) => {
 
       <View style={styles.requestFooter}>
         <View style={styles.deadlineRow}>
-          <Ionicons name="time-outline" size={12} color={Colors.textMuted} />
+          <Ionicons name="time-outline" size={12} color={ADMIN.textMuted} />
           <Text style={styles.deadlineText}>Received {timeAgo(item.createdAt)}</Text>
         </View>
-        <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
+        <Ionicons name="chevron-forward" size={20} color={ADMIN.accent} />
       </View>
     </TouchableOpacity>
   );
 
-  const renderFeature = (feature) => (
+  // One shared row component for every admin link/action - icon chip, title,
+  // description, chevron. Each item used to carry its own bespoke card
+  // (different background colour, border, shape) which read as inconsistent
+  // rather than designed; a single component with only the icon chip colour
+  // varying keeps a coherent visual language across the whole dashboard.
+  const renderActionRow = (item) => (
     <TouchableOpacity
-      key={feature.id}
-      style={styles.featureCard}
-      activeOpacity={0.8}
-      onPress={() => feature.screen && navigation.navigate(feature.screen)}
+      key={item.id}
+      style={styles.actionRow}
+      activeOpacity={0.75}
+      onPress={item.onPress}
     >
-      <Ionicons name={feature.icon} size={26} color={Colors.primary} style={styles.featureIcon} />
-      <View style={styles.featureContent}>
-        <Text style={styles.featureTitle}>{feature.title}</Text>
-        <Text style={styles.featureDescription}>{feature.description}</Text>
+      <View style={[styles.actionIconChip, { backgroundColor: item.iconBg }]}>
+        <Ionicons name={item.icon} size={20} color={item.iconColor} />
       </View>
-      <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
+      <View style={styles.actionRowContent}>
+        <Text style={styles.actionRowTitle}>{item.title}</Text>
+        {!!item.description && (
+          <Text style={styles.actionRowDescription} numberOfLines={2}>{item.description}</Text>
+        )}
+      </View>
+      <Ionicons name="chevron-forward" size={18} color={ADMIN.textMuted} />
     </TouchableOpacity>
   );
+
+  const quickActions = [
+    {
+      id: 'markup',
+      title: 'Markup',
+      description: 'Set what you add on top of supplier fares, per service.',
+      icon: 'trending-up-outline',
+      iconBg: ADMIN.successSoft,
+      iconColor: ADMIN.success,
+      onPress: () => navigation.navigate('AdminMarkup'),
+    },
+    {
+      id: 'coupons',
+      title: 'Coupon codes',
+      description: 'Create and configure discount codes customers can apply at checkout.',
+      icon: 'pricetag-outline',
+      iconBg: ADMIN.accentSoft,
+      iconColor: ADMIN.accent,
+      onPress: () => navigation.navigate('AdminCoupons'),
+    },
+    {
+      id: 'storefront',
+      title: 'View storefront',
+      description: 'See flights, hotels, cabs and packages exactly as a customer does.',
+      icon: 'storefront-outline',
+      iconBg: ADMIN.accentSoft,
+      iconColor: ADMIN.accent,
+      onPress: () => navigation.navigate('CustomerTabs'),
+    },
+    {
+      id: 'upload-itinerary',
+      title: 'Upload a new itinerary',
+      description: 'Publish destination packages with highlights, inclusions, and day-wise plans.',
+      icon: 'cloud-upload-outline',
+      iconBg: ADMIN.slateSoft,
+      iconColor: ADMIN.slate,
+      onPress: () => navigation.navigate('AdminItineraryUpload'),
+    },
+    {
+      id: 'manage-packages',
+      title: 'Manage packages',
+      description: 'Every package in the catalogue - edit, change its photo, or take it off sale.',
+      icon: 'albums-outline',
+      iconBg: ADMIN.slateSoft,
+      iconColor: ADMIN.slate,
+      onPress: () => navigation.navigate('AdminItineraries'),
+    },
+    {
+      id: 'poster-studio',
+      title: 'Auto-create flyers and posters',
+      description: 'Pick an itinerary, apply a saved template, and generate promo drafts.',
+      icon: 'image-outline',
+      iconBg: ADMIN.warningSoft,
+      iconColor: ADMIN.warning,
+      onPress: () => navigation.navigate('AdminPosterStudio'),
+    },
+  ];
+
+  const shortcuts = [
+    { id: 'messages', title: 'Messages', icon: 'chatbubble-ellipses-outline', onPress: () => navigation.navigate('ChatInbox') },
+    { id: 'new-booking', title: 'New Booking', icon: 'add-circle-outline', onPress: null },
+    { id: 'send-quote', title: 'Send Quote', icon: 'paper-plane-outline', onPress: null },
+    { id: 'reports', title: 'Reports', icon: 'bar-chart-outline', onPress: null },
+  ];
 
   const renderAdminQuickActions = () => (
     <View style={styles.quickActions}>
       <Text style={styles.sectionTitle}>Quick Actions</Text>
+      <View style={styles.actionList}>
+        {quickActions.map(renderActionRow)}
+      </View>
 
-      {/* Opens the live customer storefront in the same session, so a price or
-          package change can be checked without logging out. */}
-      {isAdmin && (
-        <TouchableOpacity
-          style={styles.markupCard}
-          onPress={() => navigation.navigate('AdminMarkup')}
-          activeOpacity={0.9}
-        >
-          <View style={styles.markupIcon}>
-            <Ionicons name="trending-up-outline" size={22} color={Colors.secondary} />
-          </View>
-          <View style={styles.storefrontCopy}>
-            <Text style={styles.markupTitle}>Markup</Text>
-            <Text style={styles.storefrontText}>
-              Set what you add on top of supplier fares, per service.
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color={Colors.success} />
-        </TouchableOpacity>
-      )}
-
-      {isAdmin && (
-        <TouchableOpacity
-          style={styles.couponCard}
-          onPress={() => navigation.navigate('AdminCoupons')}
-          activeOpacity={0.9}
-        >
-          <View style={styles.couponIcon}>
-            <Ionicons name="pricetag-outline" size={22} color={Colors.secondary} />
-          </View>
-          <View style={styles.storefrontCopy}>
-            <Text style={styles.couponTitle}>Coupon codes</Text>
-            <Text style={styles.storefrontText}>
-              Create and configure discount codes customers can apply at checkout.
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
-        </TouchableOpacity>
-      )}
-
-      <TouchableOpacity
-        style={styles.storefrontCard}
-        onPress={() => navigation.navigate('CustomerTabs')}
-        activeOpacity={0.9}
-      >
-        <View style={styles.storefrontIcon}>
-          <Ionicons name="storefront-outline" size={22} color={Colors.secondary} />
-        </View>
-        <View style={styles.storefrontCopy}>
-          <Text style={styles.storefrontTitle}>View storefront</Text>
-          <Text style={styles.storefrontText}>
-            See flights, hotels, cabs and packages exactly as a customer does.
-          </Text>
-        </View>
-        <Ionicons name="chevron-forward" size={20} color={Colors.accentBlue} />
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={styles.adminUploadCard}
-        onPress={() => navigation.navigate('AdminItineraryUpload')}
-        activeOpacity={0.9}
-      >
-        <View style={styles.adminUploadCopy}>
-          <Text style={styles.adminUploadEyebrow}>Admin only</Text>
-          <Text style={styles.adminUploadTitle}>Upload a new itinerary</Text>
-          <Text style={styles.adminUploadText}>
-            Publish destination packages directly from the app with highlights, inclusions, and day-wise plans.
-          </Text>
-        </View>
-        <View style={styles.adminUploadIconWrap}>
-          <Ionicons name="cloud-upload-outline" size={28} color={Colors.secondary} />
-        </View>
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={styles.adminUploadCard}
-        onPress={() => navigation.navigate('AdminItineraries')}
-        activeOpacity={0.9}
-      >
-        <View style={styles.adminUploadCopy}>
-          <Text style={styles.adminUploadEyebrow}>Admin only</Text>
-          <Text style={styles.adminUploadTitle}>Manage packages</Text>
-          <Text style={styles.adminUploadText}>
-            Every package in the catalogue - edit one, change its photo, take it off sale or delete it.
-          </Text>
-        </View>
-        <View style={styles.adminUploadIconWrap}>
-          <Ionicons name="albums-outline" size={28} color={Colors.secondary} />
-        </View>
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={styles.posterStudioCard}
-        onPress={() => navigation.navigate('AdminPosterStudio')}
-        activeOpacity={0.9}
-      >
-        <View style={styles.posterStudioCopy}>
-          <Text style={styles.posterStudioEyebrow}>Marketing studio</Text>
-          <Text style={styles.posterStudioTitle}>Auto-create flyers and posters</Text>
-          <Text style={styles.posterStudioText}>
-            Pick an itinerary, apply a saved campaign template, and generate polished promo drafts inside the dashboard.
-          </Text>
-        </View>
-        <View style={styles.posterStudioIconWrap}>
-          <Ionicons name="image-outline" size={28} color={Colors.primary} />
-        </View>
-      </TouchableOpacity>
-      <View style={styles.actionButtons}>
-        <TouchableOpacity
-          style={styles.actionButton}
-          onPress={() => navigation.navigate('ChatInbox')}
-        >
-          <Ionicons name="chatbubble-ellipses-outline" size={22} color={Colors.primary} style={styles.actionIcon} />
-          <Text style={styles.actionText}>Messages</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.actionButton}>
-          <Ionicons name="add-circle-outline" size={22} color={Colors.primary} style={styles.actionIcon} />
-          <Text style={styles.actionText}>New Booking</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.actionButton}>
-          <Ionicons name="paper-plane-outline" size={22} color={Colors.primary} style={styles.actionIcon} />
-          <Text style={styles.actionText}>Send Quote</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.actionButton}>
-          <Ionicons name="bar-chart-outline" size={22} color={Colors.primary} style={styles.actionIcon} />
-          <Text style={styles.actionText}>Reports</Text>
-        </TouchableOpacity>
+      <View style={styles.shortcutRow}>
+        {shortcuts.map((item) => (
+          <TouchableOpacity key={item.id} style={styles.shortcutButton} onPress={item.onPress || undefined}>
+            <Ionicons name={item.icon} size={20} color={ADMIN.accent} style={styles.shortcutIcon} />
+            <Text style={styles.shortcutText}>{item.title}</Text>
+          </TouchableOpacity>
+        ))}
       </View>
     </View>
   );
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar backgroundColor={Colors.primary} barStyle="light-content" />
+      <StatusBar backgroundColor={ADMIN.headerBg} barStyle="light-content" />
 
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity style={styles.logoutButton} onPress={logout}>
           <Text style={styles.logoutText}>Logout</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{isAdmin ? 'Admin AI SaaS' : 'Supplier AI SaaS'}</Text>
+        <Text style={styles.headerTitle}>{isAdmin ? 'Admin Dashboard' : 'Supplier Dashboard'}</Text>
         <View style={styles.headerIcons}>
           <TouchableOpacity
             style={styles.messageButton}
             onPress={() => navigation.navigate('ChatInbox')}
           >
-            <Ionicons name="chatbubble-ellipses-outline" size={24} color={Colors.secondary} />
+            <Ionicons name="chatbubble-ellipses-outline" size={22} color="rgba(255,255,255,0.9)" />
           </TouchableOpacity>
           {/* No onPress yet - there's no notification system behind this
               icon. It previously showed a hardcoded "3" badge implying
               unread alerts that were never real; removed rather than kept
               as a silent lie. */}
           <TouchableOpacity style={styles.notificationButton}>
-            <Ionicons name="notifications-outline" size={24} color={Colors.secondary} />
+            <Ionicons name="notifications-outline" size={22} color="rgba(255,255,255,0.9)" />
           </TouchableOpacity>
         </View>
       </View>
@@ -434,20 +415,22 @@ const B2BDashboard = ({ navigation }) => {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Welcome Section */}
         <View style={styles.welcomeSection}>
-          <Text style={styles.welcomeText}>Welcome back,</Text>
+          <Text style={styles.welcomeText}>Welcome back</Text>
           <Text style={styles.businessName}>{user?.name || 'Travel Agency Pro'}</Text>
-          <Text style={styles.planBadge}>{isAdmin ? 'Admin Access' : 'Supplier Access'}</Text>
+          <View style={styles.planBadge}>
+            <Text style={styles.planBadgeText}>{isAdmin ? 'Administrator' : 'Supplier Access'}</Text>
+          </View>
         </View>
 
         {/* TripJack Wallet Balance */}
         <View style={styles.walletCard}>
           <View style={styles.walletIconWrap}>
-            <Ionicons name="wallet-outline" size={22} color={Colors.secondary} />
+            <Ionicons name="wallet-outline" size={20} color="#FFFFFF" />
           </View>
           <View style={styles.walletInfo}>
             <Text style={styles.walletLabel}>TripJack Wallet Balance</Text>
             {walletLoading ? (
-              <ActivityIndicator size="small" color={Colors.secondary} style={styles.walletLoader} />
+              <ActivityIndicator size="small" color="#FFFFFF" style={styles.walletLoader} />
             ) : wallet ? (
               <>
                 <Text style={styles.walletAmount}>
@@ -472,7 +455,7 @@ const B2BDashboard = ({ navigation }) => {
 
                 {walletIsLow ? (
                   <View style={styles.walletWarning}>
-                    <Ionicons name="warning-outline" size={14} color="#8A4B00" />
+                    <Ionicons name="warning-outline" size={14} color={ADMIN.warning} />
                     <Text style={styles.walletWarningText}>
                       Too low to book. Bookings fail on an empty balance - top up before selling.
                     </Text>
@@ -489,7 +472,7 @@ const B2BDashboard = ({ navigation }) => {
         {isAdmin && (
           <View style={styles.statsSection}>
             {bookingStatsLoading ? (
-              <ActivityIndicator size="small" color={Colors.primary} />
+              <ActivityIndicator size="small" color={ADMIN.accent} />
             ) : bookingStats ? (
               <View style={styles.statsGrid}>
                 <TouchableOpacity
@@ -497,12 +480,16 @@ const B2BDashboard = ({ navigation }) => {
                   onPress={() => navigation.navigate('BookingManagement')}
                   activeOpacity={0.85}
                 >
-                  <Ionicons name="receipt-outline" size={22} color={Colors.primary} />
+                  <View style={[styles.statIconChip, { backgroundColor: ADMIN.accentSoft }]}>
+                    <Ionicons name="receipt-outline" size={18} color={ADMIN.accent} />
+                  </View>
                   <Text style={styles.statValue}>{bookingStats.totalBookings}</Text>
                   <Text style={styles.statTitle}>Total Bookings</Text>
                 </TouchableOpacity>
                 <View style={styles.statCard}>
-                  <Ionicons name="cash-outline" size={22} color={Colors.success} />
+                  <View style={[styles.statIconChip, { backgroundColor: ADMIN.successSoft }]}>
+                    <Ionicons name="cash-outline" size={18} color={ADMIN.success} />
+                  </View>
                   <Text style={styles.statValue}>₹{bookingStats.totalRevenue.toLocaleString('en-IN')}</Text>
                   <Text style={styles.statTitle}>Revenue</Text>
                 </View>
@@ -511,7 +498,9 @@ const B2BDashboard = ({ navigation }) => {
                   onPress={() => navigation.navigate('BookingManagement')}
                   activeOpacity={0.85}
                 >
-                  <Ionicons name="alert-circle-outline" size={22} color="#D68910" />
+                  <View style={[styles.statIconChip, { backgroundColor: ADMIN.warningSoft }]}>
+                    <Ionicons name="alert-circle-outline" size={18} color={ADMIN.warning} />
+                  </View>
                   <Text style={styles.statValue}>{bookingStats.needsAttention}</Text>
                   <Text style={styles.statTitle}>Needs Attention</Text>
                 </TouchableOpacity>
@@ -533,10 +522,10 @@ const B2BDashboard = ({ navigation }) => {
               </TouchableOpacity>
             </View>
             {loadingRequests ? (
-              <ActivityIndicator size="small" color={Colors.primary} style={styles.requestsLoader} />
+              <ActivityIndicator size="small" color={ADMIN.accent} style={styles.requestsLoader} />
             ) : incomingRequests.length === 0 ? (
               <View style={styles.emptyRequests}>
-                <Ionicons name="mail-open-outline" size={28} color={Colors.textMuted} />
+                <Ionicons name="mail-open-outline" size={28} color={ADMIN.textMuted} />
                 <Text style={styles.emptyRequestsText}>
                   No requests yet. New customer requests forwarded by admin will show up here.
                 </Text>
@@ -556,7 +545,19 @@ const B2BDashboard = ({ navigation }) => {
         {isAdmin && (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Features</Text>
-            <View style={styles.featuresGrid}>{adminFeatures.map(renderFeature)}</View>
+            <View style={styles.actionList}>
+              {adminFeatures.map((feature) =>
+                renderActionRow({
+                  id: feature.id,
+                  title: feature.title,
+                  description: feature.description,
+                  icon: feature.icon,
+                  iconBg: ADMIN.slateSoft,
+                  iconColor: ADMIN.slate,
+                  onPress: () => feature.screen && navigation.navigate(feature.screen),
+                })
+              )}
+            </View>
           </View>
         )}
 
@@ -570,36 +571,39 @@ const B2BDashboard = ({ navigation }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: ADMIN.bg,
   },
   header: {
-    backgroundColor: Colors.primary,
+    backgroundColor: ADMIN.headerBg,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: 15,
     paddingTop: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: ADMIN.headerBorder,
   },
   logoutButton: {
-    backgroundColor: 'rgba(255,255,255,0.25)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
   logoutText: {
-    color: Colors.secondary,
+    color: 'rgba(255,255,255,0.9)',
     fontWeight: '600',
     fontSize: 12,
   },
   headerTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: Colors.secondary,
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   headerIcons: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 15,
+    gap: 16,
   },
   messageButton: {
     position: 'relative',
@@ -609,44 +613,46 @@ const styles = StyleSheet.create({
   },
   welcomeSection: {
     padding: 20,
-    backgroundColor: Colors.card,
+    paddingBottom: 10,
   },
   welcomeText: {
-    fontSize: 16,
-    color: Colors.textLight,
+    fontSize: 13,
+    color: ADMIN.textMuted,
+    fontWeight: '600',
   },
   businessName: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: Colors.text,
-    marginTop: 5,
+    fontSize: 24,
+    fontWeight: '800',
+    color: ADMIN.text,
+    marginTop: 3,
   },
   planBadge: {
-    fontSize: 14,
-    color: Colors.primary,
-    fontWeight: '600',
-    marginTop: 5,
-    backgroundColor: Colors.primaryLight,
+    marginTop: 8,
     alignSelf: 'flex-start',
+    backgroundColor: ADMIN.accentSoft,
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 12,
-    overflow: 'hidden',
+  },
+  planBadgeText: {
+    fontSize: 12.5,
+    color: ADMIN.accent,
+    fontWeight: '700',
   },
   walletCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.primary,
+    backgroundColor: ADMIN.headerBg,
     marginHorizontal: 20,
-    marginTop: 15,
+    marginTop: 10,
     padding: 16,
     borderRadius: 14,
   },
   walletIconWrap: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 14,
@@ -656,13 +662,13 @@ const styles = StyleSheet.create({
   },
   walletLabel: {
     fontSize: 12,
-    color: 'rgba(255,255,255,0.85)',
+    color: 'rgba(255,255,255,0.65)',
     fontWeight: '600',
   },
   walletAmount: {
     fontSize: 22,
     fontWeight: 'bold',
-    color: Colors.secondary,
+    color: '#FFFFFF',
     marginTop: 2,
   },
   walletMetaRow: {
@@ -679,19 +685,19 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 10,
     borderRadius: 8,
-    backgroundColor: '#FFF3CD',
+    backgroundColor: 'rgba(217,119,6,0.15)',
   },
   walletWarningText: {
     flex: 1,
     fontSize: 11.5,
     lineHeight: 16,
     fontWeight: '700',
-    color: '#8A4B00',
+    color: '#FBBF24',
   },
 
   walletSubtext: {
     fontSize: 12,
-    color: 'rgba(255,255,255,0.85)',
+    color: 'rgba(255,255,255,0.65)',
     marginTop: 2,
   },
   walletLoader: {
@@ -699,14 +705,14 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   sectionTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: Colors.text,
-    marginBottom: 15,
+    fontSize: 16,
+    fontWeight: '700',
+    color: ADMIN.text,
+    marginBottom: 12,
   },
   statsSection: {
     paddingHorizontal: 20,
-    paddingTop: 15,
+    paddingTop: 18,
   },
   statsGrid: {
     flexDirection: 'row',
@@ -714,222 +720,91 @@ const styles = StyleSheet.create({
   },
   statCard: {
     flex: 1,
-    backgroundColor: Colors.card,
+    backgroundColor: ADMIN.card,
     borderRadius: 14,
     padding: 14,
+    alignItems: 'flex-start',
+    borderWidth: 1,
+    borderColor: ADMIN.border,
+  },
+  statIconChip: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
     alignItems: 'center',
-    shadowColor: Colors.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
+    justifyContent: 'center',
+    marginBottom: 10,
   },
   statValue: {
     fontSize: 16,
-    fontWeight: 'bold',
-    color: Colors.text,
-    marginTop: 6,
+    fontWeight: '800',
+    color: ADMIN.text,
   },
   statTitle: {
     fontSize: 11,
-    color: Colors.textLight,
-    marginTop: 2,
-    textAlign: 'center',
-  },
-  markupCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    backgroundColor: '#EAF7EC',
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: Colors.success,
-  },
-  markupIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: Colors.success,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  markupTitle: {
-    fontSize: 15.5,
-    fontWeight: '800',
-    color: '#1B5E20',
-  },
-
-  couponCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    backgroundColor: Colors.primarySoft,
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: Colors.primary,
-  },
-  couponIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: Colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  couponTitle: {
-    fontSize: 15.5,
-    fontWeight: '800',
-    color: Colors.primaryDark,
-  },
-
-  storefrontCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    backgroundColor: Colors.accentBlueSoft,
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: Colors.accentBlue,
-  },
-  storefrontIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: Colors.accentBlue,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  storefrontCopy: {
-    flex: 1,
-    gap: 3,
-  },
-  storefrontTitle: {
-    fontSize: 15.5,
-    fontWeight: '800',
-    color: Colors.accentBlueDark,
-  },
-  storefrontText: {
-    fontSize: 12.5,
-    lineHeight: 17,
-    color: Colors.textLight,
+    color: ADMIN.textMuted,
+    marginTop: 3,
+    fontWeight: '600',
   },
 
   quickActions: {
     padding: 20,
   },
-  actionButtons: {
+  actionList: {
+    gap: 10,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: ADMIN.card,
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: ADMIN.border,
+  },
+  actionIconChip: {
+    width: 40,
+    height: 40,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionRowContent: {
+    flex: 1,
+  },
+  actionRowTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: ADMIN.text,
+  },
+  actionRowDescription: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: ADMIN.textMuted,
+    marginTop: 2,
+  },
+  shortcutRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    gap: 10,
+    marginTop: 16,
   },
-  adminUploadCard: {
-    backgroundColor: Colors.primary,
-    borderRadius: 20,
-    padding: 18,
-    marginBottom: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    shadowColor: Colors.shadow,
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
-    elevation: 6,
-  },
-  adminUploadCopy: {
+  shortcutButton: {
     flex: 1,
-    paddingRight: 12,
-  },
-  adminUploadEyebrow: {
-    color: Colors.secondary,
-    opacity: 0.8,
-    fontSize: 12,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    marginBottom: 6,
-  },
-  adminUploadTitle: {
-    color: Colors.secondary,
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  adminUploadText: {
-    color: Colors.secondary,
-    opacity: 0.92,
-    marginTop: 6,
-    lineHeight: 19,
-  },
-  adminUploadIconWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.2)',
-  },
-  posterStudioCard: {
-    backgroundColor: '#FFF4EC',
-    borderRadius: 20,
-    padding: 18,
-    marginBottom: 16,
-    flexDirection: 'row',
+    backgroundColor: ADMIN.card,
+    borderRadius: 12,
+    paddingVertical: 14,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#FFDCC8',
+    borderColor: ADMIN.border,
   },
-  posterStudioCopy: {
-    flex: 1,
-    paddingRight: 12,
-  },
-  posterStudioEyebrow: {
-    color: Colors.primary,
-    fontSize: 12,
-    fontWeight: '700',
-    textTransform: 'uppercase',
+  shortcutIcon: {
     marginBottom: 6,
   },
-  posterStudioTitle: {
-    color: Colors.text,
-    fontSize: 20,
-    fontWeight: '800',
-  },
-  posterStudioText: {
-    color: Colors.textLight,
-    marginTop: 6,
-    lineHeight: 19,
-  },
-  posterStudioIconWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.secondary,
-  },
-  actionButton: {
-    flex: 1,
-    backgroundColor: Colors.card,
-    borderRadius: 12,
-    padding: 15,
-    alignItems: 'center',
-    marginHorizontal: 5,
-    shadowColor: Colors.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  actionIcon: {
-    fontSize: 24,
-    marginBottom: 8,
-  },
-  actionText: {
-    fontSize: 12,
-    color: Colors.text,
+  shortcutText: {
+    fontSize: 11,
+    color: ADMIN.textLight,
     fontWeight: '600',
     textAlign: 'center',
   },
@@ -940,11 +815,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 15,
+    marginBottom: 12,
   },
   viewAll: {
-    fontSize: 14,
-    color: Colors.primary,
+    fontSize: 13,
+    color: ADMIN.accent,
     fontWeight: '600',
   },
   statusBadge: {
@@ -954,19 +829,15 @@ const styles = StyleSheet.create({
   },
   statusText: {
     fontSize: 12,
-    color: Colors.secondary,
     fontWeight: 'bold',
   },
   requestCard: {
-    backgroundColor: Colors.card,
+    backgroundColor: ADMIN.card,
     borderRadius: 12,
     padding: 15,
     marginBottom: 10,
-    shadowColor: Colors.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
+    borderWidth: 1,
+    borderColor: ADMIN.border,
   },
   requestHeader: {
     flexDirection: 'row',
@@ -982,7 +853,7 @@ const styles = StyleSheet.create({
   requestDestination: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: Colors.text,
+    color: ADMIN.text,
     marginLeft: 8,
     flex: 1,
   },
@@ -996,7 +867,7 @@ const styles = StyleSheet.create({
   },
   requestDetailText: {
     fontSize: 13,
-    color: Colors.textLight,
+    color: ADMIN.textLight,
     marginLeft: 8,
     flexShrink: 1,
   },
@@ -1007,13 +878,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 30,
     paddingHorizontal: 20,
-    backgroundColor: Colors.card,
+    backgroundColor: ADMIN.card,
     borderRadius: 12,
+    borderWidth: 1,
+    borderColor: ADMIN.border,
   },
   emptyRequestsText: {
     marginTop: 10,
     textAlign: 'center',
-    color: Colors.textMuted,
+    color: ADMIN.textMuted,
     fontSize: 13,
     lineHeight: 19,
   },
@@ -1022,7 +895,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     borderTopWidth: 1,
-    borderTopColor: '#F0F0F0',
+    borderTopColor: ADMIN.border,
     paddingTop: 12,
   },
   deadlineRow: {
@@ -1031,43 +904,9 @@ const styles = StyleSheet.create({
   },
   deadlineText: {
     fontSize: 12,
-    color: Colors.textMuted,
+    color: ADMIN.textMuted,
     marginLeft: 4,
   },
-  featuresGrid: {
-    marginTop: 10,
-  },
-  featureCard: {
-    backgroundColor: Colors.card,
-    borderRadius: 12,
-    padding: 15,
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-    shadowColor: Colors.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  featureIcon: {
-    fontSize: 30,
-    marginRight: 15,
-  },
-  featureContent: {
-    flex: 1,
-  },
-  featureTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: Colors.text,
-  },
-  featureDescription: {
-    fontSize: 14,
-    color: Colors.textLight,
-    marginTop: 2,
-  },
-
 });
 
 export default B2BDashboard;
