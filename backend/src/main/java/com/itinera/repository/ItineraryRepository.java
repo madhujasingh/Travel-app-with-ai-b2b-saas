@@ -38,13 +38,18 @@ public interface ItineraryRepository extends JpaRepository<Itinerary, Long> {
     // isActive=true excludes group-trip-generated synthetic itineraries (see
     // GroupTripService.finalizeTrip), which should never appear as a
     // selectable "known destination" themselves.
-    @Query("SELECT i.destination AS destination, COUNT(i) AS packageCount " +
+    // category rides along so callers (e.g. the Packages landing page) can
+    // place a destination under India/International without re-guessing the
+    // market from its name - a destination not already in the curated
+    // static list (see packageDestinations.js) has no other way to know.
+    @Query("SELECT i.destination AS destination, i.category AS category, COUNT(i) AS packageCount " +
            "FROM Itinerary i WHERE i.isActive = true " +
-           "GROUP BY i.destination ORDER BY i.destination ASC")
+           "GROUP BY i.destination, i.category ORDER BY i.destination ASC")
     List<DestinationCount> findDestinationCounts();
 
     interface DestinationCount {
         String getDestination();
+        Itinerary.Category getCategory();
         Long getPackageCount();
     }
 }

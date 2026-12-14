@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   ImageBackground,
@@ -22,6 +22,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../constants/Colors';
+import API_CONFIG from '../config/api';
 import { indianDestinations, internationalDestinations } from '../data/packageDestinations';
 
 // Bundled rather than hotlinked from Unsplash - the cards used to depend on a
@@ -108,14 +109,59 @@ const LandPackageScreen = ({ navigation }) => {
   const [showAllDestinations, setShowAllDestinations] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState(null);
 
+  // The curated lists above are a fixed 16 cities with bespoke art - a
+  // package uploaded for anywhere else (e.g. Vietnam) had no tile and was
+  // unreachable by browsing at all, even though it existed and was for sale.
+  // This fills that gap with whatever destinations actually have packages,
+  // via the same /itineraries/destinations endpoint the group trip planner
+  // uses - falling back to a plain icon instead of bespoke photography.
+  const [catalogDestinations, setCatalogDestinations] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_CONFIG.BASE_URL}/itineraries/destinations`)
+      .then((response) => (response.ok ? response.json() : []))
+      .then((rows) => {
+        if (!active || !Array.isArray(rows)) return;
+        const curatedNames = new Set(
+          [...indianDestinations, ...internationalDestinations].map((d) => d.name.toLowerCase())
+        );
+        const extra = rows
+          .filter((row) => row.destination && !curatedNames.has(row.destination.toLowerCase()))
+          .map((row) => {
+            const market = row.category === 'INDIA' ? 'india' : row.category === 'INTERNATIONAL' ? 'international' : null;
+            if (!market) return null;
+            return {
+              id: `catalog-${row.destination.toLowerCase()}`,
+              name: row.destination,
+              market,
+              country: market === 'international' ? row.destination : undefined,
+              state: market === 'india' ? row.destination : undefined,
+              image: market === 'international' ? 'earth-outline' : 'location-outline',
+              popular: false,
+              themes: [],
+            };
+          })
+          .filter(Boolean);
+        setCatalogDestinations(extra);
+      })
+      .catch(() => {
+        // Packages still work via the curated list alone if this fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Everything we list, so the desktop landing page can show destinations and
   // themes before a market has been picked.
   const allDestinations = useMemo(
     () => [
       ...indianDestinations.map((d) => ({ ...d, market: 'india' })),
       ...internationalDestinations.map((d) => ({ ...d, market: 'international' })),
+      ...catalogDestinations,
     ],
-    [],
+    [catalogDestinations],
   );
 
   const themedDestinations = useMemo(() => {
@@ -164,10 +210,14 @@ const LandPackageScreen = ({ navigation }) => {
       return [];
     }
 
-    const source =
+    const curated =
       selectedCategory === 'international'
         ? internationalDestinations
         : indianDestinations;
+    const source = [
+      ...curated,
+      ...catalogDestinations.filter((d) => d.market === selectedCategory),
+    ];
 
     if (!searchQuery.trim()) {
       return source;
@@ -179,7 +229,7 @@ const LandPackageScreen = ({ navigation }) => {
         (dest.country && dest.country.toLowerCase().includes(searchQuery.toLowerCase())) ||
         (dest.state && dest.state.toLowerCase().includes(searchQuery.toLowerCase()))
     );
-  }, [searchQuery, selectedCategory]);
+  }, [searchQuery, selectedCategory, catalogDestinations]);
 
   const selectedCategoryMeta = categoryCards.find((category) => category.id === selectedCategory);
 
