@@ -20,7 +20,7 @@ const ACTIONS = [
 const WebHeroTopBar = () => {
   const navigation = useNavigation();
   const { getCartItemCount } = useCart();
-  const { user } = useAuth();
+  const { user, requireAuth } = useAuth();
   const cartCount = getCartItemCount();
   const firstName = (user?.fullName || user?.name || '').trim().split(' ')[0];
   // Staff browsing the storefront need a route back to their dashboard.
@@ -102,13 +102,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   brand: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '800',
     color: '#FFFFFF',
-    letterSpacing: 0.4,
-    textShadowColor: 'rgba(0, 0, 0, 0.3)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 8,
+    letterSpacing: 0.3,
   },
   actions: {
     flexDirection: 'row',
@@ -129,12 +126,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.18)',
   },
   linkText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '600',
     color: '#FFFFFF',
-    textShadowColor: 'rgba(0, 0, 0, 0.25)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 6,
   },
   badge: {
     position: 'absolute',

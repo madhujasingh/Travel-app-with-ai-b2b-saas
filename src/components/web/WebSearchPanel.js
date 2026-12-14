@@ -76,7 +76,7 @@ const WebSearchPanel = ({
       style={({ hovered }) => [
         styles.searchButton,
         stacked && styles.searchButtonWide,
-        isLight && searchLabel && styles.searchButtonLabelled,
+        !!searchLabel && styles.searchButtonLabelled,
         hovered && styles.searchButtonHovered,
         searching && styles.searchButtonDisabled,
       ]}
@@ -84,13 +84,13 @@ const WebSearchPanel = ({
     >
       {searching ? (
         <ActivityIndicator color="#FFFFFF" />
-      ) : searchLabel && (stacked || isLight) ? (
+      ) : searchLabel ? (
         <>
           <Ionicons name="search" size={18} color="#FFFFFF" />
           <Text style={styles.searchButtonText}>{searchLabel}</Text>
         </>
       ) : (
-        <Ionicons name="search" size={26} color="#FFFFFF" />
+        <Ionicons name="search" size={24} color="#FFFFFF" />
       )}
     </Pressable>
   );
@@ -124,20 +124,24 @@ const styles = StyleSheet.create({
     paddingVertical: 24,
     borderRadius: 18,
   },
+  // A solid white card, not the previous translucent dark glass - sitting
+  // directly in the colour banner the way Booking.com/Skyscanner-style search
+  // forms do, rather than overlapping a photo. `variant="light"` (Hotels)
+  // renders identically now; kept as a separate prop rather than removed so
+  // call sites don't need to change.
   panel: {
     width: '100%',
     maxWidth: CONTENT_MAX_WIDTH,
     alignSelf: 'center',
-    backgroundColor: 'rgba(20, 16, 14, 0.78)',
+    backgroundColor: Colors.card,
     borderRadius: 16,
     paddingHorizontal: 22,
     paddingVertical: 20,
     gap: 14,
-    // Lifts the panel over the hero image the way the reference does.
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 18 },
-    shadowOpacity: 0.3,
-    shadowRadius: 40,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.12,
+    shadowRadius: 24,
     // Establishes the stacking context the zIndex values below actually need -
     // on web, z-index is a no-op on a statically-positioned element, which
     // every view here was until now. Without this, the panel's own stacking
@@ -207,15 +211,15 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
   },
   tabHovered: {
-    opacity: 0.85,
+    opacity: 0.7,
   },
   tabText: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.75)',
+    color: Colors.textLight,
   },
   tabTextActive: {
-    color: Colors.primary,
+    color: Colors.primaryDark,
     fontWeight: '700',
   },
   tabUnderline: {
@@ -244,7 +248,7 @@ const styles = StyleSheet.create({
   chipRowLabel: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: Colors.textLight,
     marginRight: 4,
   },
   chip: {
@@ -252,24 +256,24 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.35)',
+    borderColor: Colors.border,
     transitionDuration: '150ms',
     transitionProperty: 'border-color, background-color',
   },
   chipHovered: {
-    borderColor: 'rgba(255, 255, 255, 0.7)',
+    borderColor: Colors.primary,
   },
   chipActive: {
     borderColor: Colors.primary,
-    backgroundColor: 'rgba(246, 106, 42, 0.14)',
+    backgroundColor: Colors.primarySoft,
   },
   chipText: {
     fontSize: 13.5,
     fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.8)',
+    color: Colors.textLight,
   },
   chipTextActive: {
-    color: Colors.primary,
+    color: Colors.primaryDark,
     fontWeight: '700',
   },
 });

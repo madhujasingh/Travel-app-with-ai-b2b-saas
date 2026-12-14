@@ -1,23 +1,24 @@
-// The product selector that sits over the hero on desktop: one square tile per
-// bookable product, the active one flipped to a white card with an orange label
-// and underline. Doubles as navigation - tapping a tile goes to that product's
-// screen - so it works as both "where am I" and "take me elsewhere".
+// The product tab strip that sits in the hero banner on desktop: one compact
+// tab per bookable product, icon inline with its label, underline on the
+// active one. A horizontal tab row (Stays / Flights / Car rentals...) is how
+// dense, functional travel sites navigate between products - the previous
+// version used large standalone icon tiles, which reads as a mobile app's
+// icon grid rather than a site's navigation.
 import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../constants/Colors';
+import SERVICE_IMAGES from '../../data/serviceImages';
 
 export const PRODUCTS = [
-  // Home is a tile rather than only the brand logo: the logo-as-home-button is a
-  // convention people have to already know, and the tiles are where the eye is.
   { key: 'home', label: 'Home', route: 'HomeTab', icon: 'home-outline', isTab: true },
-  { key: 'flights', label: 'Flights', route: 'Flights', icon: 'airplane-outline' },
-  { key: 'hotels', label: 'Hotels', route: 'Hotels', icon: 'business-outline' },
-  { key: 'activities', label: 'Activities', route: 'Activities', icon: 'umbrella-outline' },
-  { key: 'cabs', label: 'Cabs', route: 'Cabs', icon: 'car-outline' },
-  { key: 'packages', label: 'Packages', route: 'LandPackage', icon: 'map-outline' },
-  { key: 'insurance', label: 'Insurance', route: 'TripSafe', icon: 'shield-checkmark-outline' },
+  { key: 'flights', label: 'Flights', route: 'Flights', image: SERVICE_IMAGES.flights },
+  { key: 'hotels', label: 'Hotels', route: 'Hotels', image: SERVICE_IMAGES.hotels },
+  { key: 'activities', label: 'Activities', route: 'Activities', image: SERVICE_IMAGES.activities },
+  { key: 'cabs', label: 'Cabs', route: 'Cabs', image: SERVICE_IMAGES.cabs },
+  { key: 'packages', label: 'Packages', route: 'LandPackage', image: SERVICE_IMAGES.landPackage },
+  { key: 'insurance', label: 'Insurance', route: 'TripSafe', image: SERVICE_IMAGES.tripsafe },
 ];
 
 const WebProductTiles = ({ active }) => {
@@ -39,18 +40,15 @@ const WebProductTiles = ({ active }) => {
                 navigation.navigate(product.route);
               }
             }}
-            style={({ hovered }) => [
-              styles.tile,
-              isActive && styles.tileActive,
-              hovered && !isActive && styles.tileHovered,
-            ]}
+            style={({ hovered }) => [styles.tab, hovered && !isActive && styles.tabHovered]}
           >
-            <Ionicons
-              name={product.icon}
-              size={26}
-              color={isActive ? Colors.primary : '#FFFFFF'}
-            />
+            {product.image ? (
+              <Image source={product.image} style={styles.tabImage} resizeMode="contain" />
+            ) : (
+              <Ionicons name={product.icon} size={18} color="#FFFFFF" />
+            )}
             <Text style={[styles.label, isActive && styles.labelActive]}>{product.label}</Text>
+            {isActive && <View style={styles.underline} />}
           </Pressable>
         );
       })}
@@ -61,39 +59,48 @@ const WebProductTiles = ({ active }) => {
 const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 12,
-  },
-  tile: {
-    width: 112,
-    height: 108,
-    borderRadius: 14,
-    backgroundColor: 'rgba(17, 17, 17, 0.92)',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    // Transitions are a web-only style; react-native-web passes them through and
-    // native ignores this component entirely.
-    transitionDuration: '160ms',
-    transitionProperty: 'transform, background-color',
+    gap: 4,
   },
-  tileHovered: {
-    backgroundColor: 'rgba(17, 17, 17, 1)',
-    transform: [{ translateY: -3 }],
+  tab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 8,
+    // The active underline below is absolutely positioned - without this,
+    // position:absolute resolves against the nearest positioned ancestor
+    // instead of this tab, the same way the search dropdown bug worked
+    // (see WebSearchPanel's `panel` style).
+    position: 'relative',
+    transitionDuration: '150ms',
+    transitionProperty: 'background-color',
   },
-  tileActive: {
-    backgroundColor: Colors.card,
-    borderBottomWidth: 3,
-    borderBottomColor: Colors.primary,
+  tabHovered: {
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  tabImage: {
+    width: 20,
+    height: 20,
   },
   label: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '600',
-    color: '#FFFFFF',
+    color: 'rgba(255, 255, 255, 0.85)',
   },
   labelActive: {
-    color: Colors.primary,
-    fontWeight: '700',
+    color: '#FFFFFF',
+    fontWeight: '800',
+  },
+  underline: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: 0,
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: Colors.primary,
   },
 });
 

@@ -16,8 +16,10 @@ const WebField = ({
   loading = false,
   flex = 1,
   minWidth = 150,
-  // Dark labels for the light (white card) panel variant.
-  tone = 'onDark',
+  // Every WebSearchPanel is now a solid white card (see WebSearchPanel.js),
+  // so dark labels are the default; 'onDark' only matters if some future
+  // panel sits directly on a colour/photo background again.
+  tone = 'onLight',
   // Typed fields (budget, traveller counts) rather than picker-backed ones.
   onChangeText,
   keyboardType,
