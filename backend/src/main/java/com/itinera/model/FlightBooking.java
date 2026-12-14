@@ -41,6 +41,16 @@ public class FlightBooking {
     @NotBlank(message = "TripJack booking id is required")
     private String tripjackBookingId;
 
+    // The Cashfree order that funded this booking - nullable because this
+    // row only exists at all once TripJack's own Book call already
+    // succeeded (see FlightPaymentService.reconcileStatus), so by the time
+    // it's ever set, payment has already succeeded; null simply means this
+    // specific row predates the Cashfree flow or was booked without it.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "payment_id")
+    @JsonIgnore
+    private Payment payment;
+
     @Column(name = "route_summary")
     private String routeSummary;
 

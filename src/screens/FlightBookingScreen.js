@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -1170,13 +1171,22 @@ const FlightBookingScreen = ({ route, navigation }) => {
     }
   };
 
-  // Instant Book: same /book call as Hold, but with paymentInfos attached so
-  // TripJack tickets it immediately - no separate Confirm-Fare/Confirm-Book
-  // step needed afterwards. This is the only booking path our TripJack UAT
-  // certification run (23/23 cases in certification-logs/) ever exercised;
-  // the Hold -> Confirm-Fare -> Confirm-Book chain was never verified against
-  // this sandbox account and can reject with "invalid action for current
-  // order status" on the confirm step even though Hold itself succeeds.
+  // Instant Book, now routed through Cashfree: the customer pays first, and
+  // only once that payment is confirmed does the backend call TripJack's
+  // real Book API (server-side, triggered by the webhook/status-poll, not
+  // by this screen - see FlightPaymentService). This screen's job ends at
+  // opening the hosted checkout; PaymentStatusScreen (reached via the
+  // travelapp2:// deep link once Cashfree redirects back) shows the outcome.
+  //
+  // Previously this called /flights/book directly with paymentInfos
+  // attached, ticketing immediately with no payment collected first at all.
+  // insuranceAmount/selectedInsurance are still priced in exactly as before
+  // (TripJack's paymentInfos.amount still needs totalWithSsr + insurance,
+  // per the Embedded doc's Step 3) - only the server-side Travel Insurance
+  // booking-record sync that used to run after a successful book is not
+  // (yet) replicated here, so a flight booked with insurance via this path
+  // won't show under Profile > Bookings > Travel Insurance the way it used
+  // to; the flight itself and its price are unaffected.
   const handleInstantBook = async () => {
     if (!bookingId) return;
     const validationError = validateBookingForm();
@@ -1194,81 +1204,32 @@ const FlightBookingScreen = ({ route, navigation }) => {
       return;
     }
     setBusy(true);
-    setPhase('confirming');
     try {
-      // Insurance rides on this SAME Book call, per the Embedded doc's own
-      // Step 3 ("selected AIR PRICE + INS PRICE summed together into
-      // 'amount'") - insuranceAmount is 0 whenever insurance wasn't opted
-      // into or reviewed, making this byte-identical to the pre-insurance
-      // behavior in that case.
-      const body = { ...buildBookingBody(), paymentInfos: [{ amount: totalWithSsr + insuranceAmount }] };
+      const orderPayload = {
+        bookingBody: buildBookingBody(),
+        totalWithSsr,
+        insuranceAmount,
+        markupCategory,
+        couponCode: appliedCoupon?.code || null,
+        routeSummary: routeSummary(flights),
+        airlineCode: routeAirlineCode(flights),
+      };
 
-      console.log('[book-instant] REQUEST', JSON.stringify(body));
-      const response = await fetch(`${API_CONFIG.BASE_URL}/flights/book`, {
+      const response = await fetch(`${API_CONFIG.BASE_URL}/payments/cashfree/flight-orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(body),
+        body: JSON.stringify(orderPayload),
       });
       const data = await response.json();
-      console.log('[book-instant] RESPONSE', JSON.stringify(data));
-      if (!response.ok || data?.status?.success === false) {
-        throw parseTripJackError(data, 'Unable to book and pay for this fare right now.');
+      if (!response.ok || !data?.paymentSessionId) {
+        appAlert('Payment error', data?.message || 'Unable to start payment right now. Please try again.');
+        return;
       }
 
-      await wait(BOOKING_DETAILS_DELAY_MS);
-      const details = await fetchBookingDetails(bookingId);
-      setBookingDetails(details);
-      await syncFlightBooking(token, {
-        bookingId,
-        summary: routeSummary(flights),
-        airlineCode: routeAirlineCode(flights),
-        totalFare: details?.order?.amount ?? totalWithSsr,
-        markupAmount,
-        convenienceFee,
-        customerTotal,
-        status: details?.order?.status || 'SUCCESS',
-      });
-      if (insuranceAmount > 0 && selectedInsurance) {
-        // Prefer the insurance booking id the Embedded Review response
-        // already handed us (confirmed live) over the doc's "under the
-        // 'ipi' tag you get the INS BOOKING ID" in the flight's own
-        // booking-details, whose exact nesting the doc never shows - that
-        // stays as a defensive fallback. Best-effort either way: the
-        // flight itself already booked successfully independent of this,
-        // so a sync miss here just means it won't show in Profile >
-        // Bookings under Travel Insurance, nothing more.
-        // CONFIRMED LIVE (2026-09-06, booking TJS117602944482): the tag
-        // sits at itemInfos.AIR.ipi and is an OBJECT, not a bare id -
-        // {bid: "TJS705802944483", ifd: {ifc: {...}}, sd: ...}. The id is
-        // ipi.bid. Reading ipi directly would have stored "[object
-        // Object]" as the booking id.
-        const ipi = details?.itemInfos?.AIR?.ipi ?? details?.order?.additionalInfo?.ipi ?? details?.ipi;
-        const insBookingId =
-          selectedInsurance.insBookingId ||
-          (typeof ipi === 'string' ? ipi : ipi?.bid) ||
-          null;
-        if (insBookingId) {
-          try {
-            await fetch(`${API_CONFIG.BASE_URL}/tripsafe-bookings`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              body: JSON.stringify({
-                tripjackBookingId: insBookingId,
-                planName: selectedInsurance.planName,
-                destinationSummary: routeSummary(flights),
-                amount: selectedInsurance.fare,
-                status: 'SUCCESS',
-              }),
-            });
-          } catch (syncError) {
-            // ignored - best-effort sync, see comment above
-          }
-        }
-      }
-      setPhase('confirmed');
+      const checkoutUrl = `${API_CONFIG.BASE_URL}/payments/cashfree/checkout-page?session=${encodeURIComponent(data.paymentSessionId)}`;
+      await Linking.openURL(checkoutUrl);
     } catch (error) {
-      showTripJackErrorAlert('Book & Pay', error);
-      setPhase('form');
+      appAlert('Payment error', 'Unable to start payment right now. Please check your connection and try again.');
     } finally {
       setBusy(false);
     }
@@ -3057,6 +3018,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     marginRight: 8,
     marginBottom: 8,
+    maxWidth: '100%',
   },
   ssrChipWithIcon: {
     flexDirection: 'row',
@@ -3070,6 +3032,8 @@ const styles = StyleSheet.create({
   ssrChipText: {
     fontSize: 12,
     color: Colors.textLight,
+    flexShrink: 1,
+    minWidth: 0,
   },
   ssrChipTextSelected: {
     color: Colors.primaryDark,

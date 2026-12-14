@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.itinera.config.CashfreeConfig;
 import com.itinera.model.Payment;
 import com.itinera.service.CashfreeClient;
+import com.itinera.service.FlightPaymentService;
 import com.itinera.service.PaymentService;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -20,11 +21,14 @@ public class PaymentController {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private final PaymentService paymentService;
+    private final FlightPaymentService flightPaymentService;
     private final CashfreeClient cashfreeClient;
     private final CashfreeConfig cashfreeConfig;
 
-    public PaymentController(PaymentService paymentService, CashfreeClient cashfreeClient, CashfreeConfig cashfreeConfig) {
+    public PaymentController(PaymentService paymentService, FlightPaymentService flightPaymentService,
+                              CashfreeClient cashfreeClient, CashfreeConfig cashfreeConfig) {
         this.paymentService = paymentService;
+        this.flightPaymentService = flightPaymentService;
         this.cashfreeClient = cashfreeClient;
         this.cashfreeConfig = cashfreeConfig;
     }
@@ -136,8 +140,16 @@ public class PaymentController {
                 ? paymentNode.get("cf_payment_id").asText() : null;
         String eventType = payload.get("type") != null ? payload.get("type").asText() : null;
 
+        // Routed by the order id's own prefix (see PaymentService/
+        // FlightPaymentService's respective "PKG"/"FLT" generators) - each
+        // vertical's reconcileStatus has a different idea of what "success"
+        // actually requires doing.
         if (orderId != null && paymentStatus != null) {
-            paymentService.reconcileStatus(orderId, paymentStatus, cfPaymentId, eventType);
+            if (orderId.startsWith("FLT")) {
+                flightPaymentService.reconcileStatus(orderId, paymentStatus, cfPaymentId, eventType);
+            } else {
+                paymentService.reconcileStatus(orderId, paymentStatus, cfPaymentId, eventType);
+            }
         }
         return ResponseEntity.ok(Map.of("received", true));
     }

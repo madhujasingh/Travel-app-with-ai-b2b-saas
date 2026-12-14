@@ -18,6 +18,9 @@ const POLL_DELAY_MS = 2000;
 
 const PaymentStatusScreen = ({ route, navigation }) => {
   const orderId = route.params?.order_id;
+  // Absent = package (the original flow, before this param existed) -
+  // Flights sets type=flight in its return_url (see FlightPaymentService).
+  const orderType = route.params?.type === 'flight' ? 'flight' : 'package';
   const { token } = useAuth();
   const { clearCart } = useCart();
   const [status, setStatus] = useState('checking'); // checking | SUCCESS | FAILED | PENDING | error
@@ -31,7 +34,10 @@ const PaymentStatusScreen = ({ route, navigation }) => {
         return;
       }
       try {
-        const response = await fetch(`${API_CONFIG.BASE_URL}/payments/cashfree/orders/${orderId}`, {
+        const statusPath = orderType === 'flight'
+          ? `/payments/cashfree/flight-orders/${orderId}`
+          : `/payments/cashfree/orders/${orderId}`;
+        const response = await fetch(`${API_CONFIG.BASE_URL}${statusPath}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
         const data = await response.json();
@@ -42,7 +48,10 @@ const PaymentStatusScreen = ({ route, navigation }) => {
           return;
         }
         if (data.status === 'SUCCESS') {
-          clearCart();
+          // A flight order isn't cart-based - nothing to clear, and
+          // "success" here already means a real ticket was issued (see
+          // FlightPaymentService.reconcileStatus), not just that money moved.
+          if (orderType !== 'flight') clearCart();
           setStatus('SUCCESS');
           return;
         }
@@ -50,8 +59,8 @@ const PaymentStatusScreen = ({ route, navigation }) => {
           setStatus('FAILED');
           return;
         }
-        // Still PENDING - try again, a few times, before giving up and
-        // telling the customer to check their bookings later.
+        // Still PENDING/PROCESSING - try again, a few times, before giving
+        // up and telling the customer to check their bookings later.
         if (attempt < POLL_ATTEMPTS) {
           setTimeout(() => poll(attempt + 1), POLL_DELAY_MS);
         } else {
@@ -66,9 +75,12 @@ const PaymentStatusScreen = ({ route, navigation }) => {
     return () => {
       cancelled = true;
     };
-  }, [orderId, token]);
+  }, [orderId, token, orderType]);
 
   const goHome = () => navigation.navigate('CustomerTabs', { screen: 'HomeTab' });
+  const goToBookings = () => orderType === 'flight'
+    ? navigation.navigate('MyFlightBookings')
+    : goHome();
 
   return (
     <SafeAreaView style={styles.container}>
@@ -84,9 +96,13 @@ const PaymentStatusScreen = ({ route, navigation }) => {
           <>
             <Ionicons name="checkmark-circle" size={72} color={Colors.success} />
             <Text style={styles.title}>Payment successful</Text>
-            <Text style={styles.subtitle}>Your booking is confirmed. We'll see you soon!</Text>
-            <TouchableOpacity style={styles.button} onPress={goHome}>
-              <Text style={styles.buttonText}>Done</Text>
+            <Text style={styles.subtitle}>
+              {orderType === 'flight'
+                ? 'Your flight is booked and ticketed. We\'ll see you soon!'
+                : 'Your booking is confirmed. We\'ll see you soon!'}
+            </Text>
+            <TouchableOpacity style={styles.button} onPress={goToBookings}>
+              <Text style={styles.buttonText}>{orderType === 'flight' ? 'View My Trips' : 'Done'}</Text>
             </TouchableOpacity>
           </>
         )}
@@ -94,8 +110,17 @@ const PaymentStatusScreen = ({ route, navigation }) => {
         {status === 'FAILED' && (
           <>
             <Ionicons name="close-circle" size={72} color={Colors.error} />
-            <Text style={styles.title}>Payment failed</Text>
-            <Text style={styles.subtitle}>You have not been charged. Please try again.</Text>
+            <Text style={styles.title}>{orderType === 'flight' ? 'Booking failed' : 'Payment failed'}</Text>
+            <Text style={styles.subtitle}>
+              {orderType === 'flight'
+                // A flight failure can happen two ways: Cashfree payment
+                // itself never succeeded (never charged), or it succeeded
+                // but TripJack couldn't ticket it afterwards, in which case
+                // FlightPaymentService has already triggered a refund - "not
+                // charged" would be wrong in that second case.
+                ? 'If you were charged, it has been refunded automatically. Please try again.'
+                : 'You have not been charged. Please try again.'}
+            </Text>
             <TouchableOpacity style={styles.button} onPress={goHome}>
               <Text style={styles.buttonText}>Back to home</Text>
             </TouchableOpacity>

@@ -107,6 +107,26 @@ public class CashfreeClient {
         }
     }
 
+    // Refunds an order (full or partial) - Cashfree's /pg/orders/{order_id}/
+    // refunds API. Used when a customer has already paid us but the
+    // supplier's own booking call then fails (e.g. a flight that can't be
+    // ticketed) - see FlightPaymentService.reconcileStatus. refundId must be
+    // unique per refund attempt; passing a fixed, deterministic value (the
+    // Cashfree order id) makes a retried refund call idempotent on
+    // Cashfree's side instead of risking a duplicate refund.
+    public JsonNode createRefund(String orderId, BigDecimal amount, String refundNote) {
+        requireCredentials();
+
+        ObjectNode payload = OBJECT_MAPPER.createObjectNode();
+        payload.put("refund_amount", amount);
+        payload.put("refund_id", orderId + "-REFUND");
+        if (StringUtils.hasText(refundNote)) {
+            payload.put("refund_note", refundNote);
+        }
+
+        return post("/pg/orders/" + orderId + "/refunds", payload);
+    }
+
     // HMAC-SHA256(secretKey, timestamp + rawBody), base64-encoded, per
     // Cashfree's webhook verification spec - keyed on the same Client Secret
     // used for API auth (Cashfree doesn't issue a separate per-webhook

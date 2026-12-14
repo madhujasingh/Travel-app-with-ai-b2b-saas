@@ -57,6 +57,17 @@ public class Payment {
     @Column(name = "coupon_code")
     private String couponCode;
 
+    // Serialized JSON holding whatever a vertical needs to finish fulfilling
+    // this order once payment succeeds, when that can't happen inline the
+    // way the package flow's Booking rows do (e.g. Flights: the full
+    // TripJack /air/book request body, captured at order-creation time so
+    // reconcileStatus can replay it after the customer pays - see
+    // FlightPaymentService). Null for verticals that don't need it. Cleared
+    // once the order resolves (success or failure) so traveller PII doesn't
+    // sit here longer than necessary.
+    @Column(name = "pending_payload", columnDefinition = "TEXT")
+    private String pendingPayload;
+
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 
@@ -75,6 +86,13 @@ public class Payment {
     }
 
     public enum PaymentStatus {
-        PENDING, SUCCESS, FAILED
+        PENDING,
+        // Claimed by one in-flight reconcile attempt that's calling out to a
+        // supplier (e.g. TripJack) before it can resolve to SUCCESS/FAILED -
+        // see FlightPaymentService.reconcileStatus. The package flow never
+        // needs this (nothing after payment but a DB write), so it only ever
+        // shows up for verticals with a post-payment supplier call.
+        PROCESSING,
+        SUCCESS, FAILED
     }
 }
