@@ -20,4 +20,9 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
     List<Booking> findByStatus(Booking.BookingStatus status);
     List<Booking> findByPaymentStatus(Booking.PaymentStatus paymentStatus);
     List<Booking> findByPaymentId(Long paymentId);
+
+    // Admin cross-customer listing (AdminBookingService) - JOIN FETCH so it
+    // costs one query instead of 1+N lazy loads per row.
+    @Query("SELECT b FROM Booking b JOIN FETCH b.user JOIN FETCH b.itinerary")
+    List<Booking> findAllWithUserAndItinerary();
 }

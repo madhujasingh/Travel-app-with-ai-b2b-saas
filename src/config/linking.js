@@ -107,6 +107,7 @@ const linking = {
       PromoBanners: 'admin/promo-banners',
       HotelCatalogAdmin: 'admin/hotel-catalog',
       AdminPlatformSettings: 'admin/settings',
+      BookingManagement: 'admin/bookings',
       AdminPosterStudio: 'admin/poster-studio',
       AdminCoupons: 'admin/coupons',
       AdminMarkup: 'admin/markup',

@@ -66,6 +66,43 @@ const B2BDashboard = ({ navigation }) => {
 
   usePolling(loadIncomingRequests, INCOMING_REQUESTS_POLL_INTERVAL_MS);
 
+  // Real cross-customer booking data (AdminBookingService on the backend) -
+  // backs both the "Total Bookings" tile below and the stat cards. Admin
+  // only - a supplier has no business seeing every customer's bookings.
+  const [bookingStats, setBookingStats] = useState(null);
+  const [bookingStatsLoading, setBookingStatsLoading] = useState(true);
+
+  useEffect(() => {
+    if (!isAdmin || !token) {
+      setBookingStatsLoading(false);
+      return;
+    }
+    let active = true;
+    (async () => {
+      try {
+        const response = await fetch(`${API_CONFIG.BASE_URL}/admin/bookings`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await response.json();
+        if (!active || !response.ok || !Array.isArray(data)) return;
+        const totalBookings = data.length;
+        const totalRevenue = data.reduce((sum, b) => sum + Number(b.amount || 0), 0);
+        const needsAttention = data.filter((b) => {
+          const s = (b.status || '').toUpperCase();
+          return s.includes('FAIL') || s.includes('PENDING') || s.includes('HOLD') || s.includes('PROCESSING');
+        }).length;
+        setBookingStats({ totalBookings, totalRevenue, needsAttention });
+      } catch (error) {
+        if (active) setBookingStats(null);
+      } finally {
+        if (active) setBookingStatsLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, token]);
+
   // TripJack's own agent wallet balance (/ums/v1/user-detail passthrough) -
   // one shared platform-level balance, not per-user, so shown to both admin
   // and supplier roles rather than gated like the admin-only stats below.
@@ -448,6 +485,41 @@ const B2BDashboard = ({ navigation }) => {
           </View>
         </View>
 
+        {/* Overview stats - Admin only, real data from AdminBookingService */}
+        {isAdmin && (
+          <View style={styles.statsSection}>
+            {bookingStatsLoading ? (
+              <ActivityIndicator size="small" color={Colors.primary} />
+            ) : bookingStats ? (
+              <View style={styles.statsGrid}>
+                <TouchableOpacity
+                  style={styles.statCard}
+                  onPress={() => navigation.navigate('BookingManagement')}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="receipt-outline" size={22} color={Colors.primary} />
+                  <Text style={styles.statValue}>{bookingStats.totalBookings}</Text>
+                  <Text style={styles.statTitle}>Total Bookings</Text>
+                </TouchableOpacity>
+                <View style={styles.statCard}>
+                  <Ionicons name="cash-outline" size={22} color={Colors.success} />
+                  <Text style={styles.statValue}>₹{bookingStats.totalRevenue.toLocaleString('en-IN')}</Text>
+                  <Text style={styles.statTitle}>Revenue</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.statCard}
+                  onPress={() => navigation.navigate('BookingManagement')}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="alert-circle-outline" size={22} color="#D68910" />
+                  <Text style={styles.statValue}>{bookingStats.needsAttention}</Text>
+                  <Text style={styles.statTitle}>Needs Attention</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+          </View>
+        )}
+
         {/* Quick Actions - Admin only */}
         {isAdmin && renderAdminQuickActions()}
 
@@ -631,6 +703,38 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: Colors.text,
     marginBottom: 15,
+  },
+  statsSection: {
+    paddingHorizontal: 20,
+    paddingTop: 15,
+  },
+  statsGrid: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  statCard: {
+    flex: 1,
+    backgroundColor: Colors.card,
+    borderRadius: 14,
+    padding: 14,
+    alignItems: 'center',
+    shadowColor: Colors.shadow,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  statValue: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: Colors.text,
+    marginTop: 6,
+  },
+  statTitle: {
+    fontSize: 11,
+    color: Colors.textLight,
+    marginTop: 2,
+    textAlign: 'center',
   },
   markupCard: {
     flexDirection: 'row',

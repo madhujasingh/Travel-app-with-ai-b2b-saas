@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as SecureStorage from './src/utils/secureStorage';
@@ -50,6 +50,7 @@ import PromoBannersScreen from './src/screens/PromoBannersScreen';
 import HotelCatalogAdminScreen from './src/screens/HotelCatalogAdminScreen';
 import ActivityBookingListAdminScreen from './src/screens/ActivityBookingListAdminScreen';
 import AdminPlatformSettingsScreen from './src/screens/AdminPlatformSettingsScreen';
+import AdminBookingsScreen from './src/screens/AdminBookingsScreen';
 import GroupTripPlannerScreen from './src/screens/GroupTripPlannerScreen';
 import AdminPosterStudioScreen from './src/screens/AdminPosterStudioScreen';
 import AdminCouponsScreen from './src/screens/AdminCouponsScreen';
@@ -206,6 +207,34 @@ export default function App() {
   });
   const [isHydratingAuth, setIsHydratingAuth] = useState(true);
   const { isDesktop } = useResponsive();
+
+  // Web only: react-native-web renders TextInput as a real <input>/<textarea>,
+  // which browsers give a default focus ring (blue on Safari/Chrome) - a few
+  // screens already suppress this per-field with `outlineStyle: 'none'`, but
+  // that's been applied inconsistently, so plenty of fields (e.g. the flight
+  // search's airport fields) still show it. One global rule here covers every
+  // input on every screen, present and future, instead of patching each one.
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const style = document.createElement('style');
+    style.textContent = `
+      input:focus, textarea:focus, select:focus {
+        outline: none !important;
+        box-shadow: none !important;
+      }
+      /* Browsers give a flex-item input/textarea a default minimum
+         width equal to its content size, so a flex:1 field inside a
+         row (e.g. side-by-side price/name boxes) refuses to shrink below
+         that on a narrow screen and spills off the edge instead of
+         resizing. Overriding it to 0 lets every such field shrink to fit
+         its row, site-wide, instead of patching each screen. */
+      input, textarea, select {
+        min-width: 0 !important;
+      }
+    `;
+    document.head.appendChild(style);
+    return () => document.head.removeChild(style);
+  }, []);
 
   // Render's free tier spins the backend down when idle, so the first request
   // after a quiet spell waits ~50s for it to boot. Nudge it awake as soon as
@@ -467,6 +496,7 @@ export default function App() {
               <Stack.Screen name="HotelCatalogAdmin" component={HotelCatalogAdminScreen} />
               <Stack.Screen name="ActivityBookingListAdmin" component={ActivityBookingListAdminScreen} />
               <Stack.Screen name="AdminPlatformSettings" component={AdminPlatformSettingsScreen} />
+              <Stack.Screen name="BookingManagement" component={AdminBookingsScreen} />
               <Stack.Screen name="AdminPosterStudio" component={AdminPosterStudioScreen} />
               <Stack.Screen name="AdminCoupons" component={AdminCouponsScreen} />
               <Stack.Screen name="AdminMarkup" component={AdminMarkupScreen} />
