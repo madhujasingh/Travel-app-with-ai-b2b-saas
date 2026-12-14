@@ -35,13 +35,6 @@ const B2BDashboard = ({ navigation }) => {
   const { user, token, logout } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
 
-  const adminStats = [
-    { id: 1, title: 'Total Bookings', value: '156', icon: 'clipboard-outline', color: '#FF6B35' },
-    { id: 2, title: 'Revenue', value: '₹12.5L', icon: 'cash-outline', color: '#4CAF50' },
-    { id: 3, title: 'Active Clients', value: '89', icon: 'people-outline', color: '#2196F3' },
-    { id: 4, title: 'Pending Queries', value: '23', icon: 'help-circle-outline', color: '#FF9800' },
-  ];
-
   const [incomingRequests, setIncomingRequests] = useState([]);
   const [loadingRequests, setLoadingRequests] = useState(true);
   const hasLoadedRequestsOnceRef = useRef(false);
@@ -108,33 +101,6 @@ const B2BDashboard = ({ navigation }) => {
     };
   }, [token]);
 
-  const recentBookings = [
-    {
-      id: 1,
-      client: 'Rahul Sharma',
-      destination: 'Goa',
-      amount: '₹45,000',
-      status: 'Confirmed',
-      date: '25 Mar 2026',
-    },
-    {
-      id: 2,
-      client: 'Priya Patel',
-      destination: 'Kerala',
-      amount: '₹62,000',
-      status: 'Pending',
-      date: '24 Mar 2026',
-    },
-    {
-      id: 3,
-      client: 'Amit Kumar',
-      destination: 'Jaipur',
-      amount: '₹38,000',
-      status: 'Confirmed',
-      date: '23 Mar 2026',
-    },
-  ];
-
   const adminFeatures = [
     {
       id: 1,
@@ -200,41 +166,6 @@ const B2BDashboard = ({ navigation }) => {
       screen: 'ActivityBookingListAdmin',
     },
   ];
-
-  const renderStatCard = (stat) => (
-    <View key={stat.id} style={[styles.statCard, { backgroundColor: stat.color }]}>
-      <Ionicons name={stat.icon} size={28} color={Colors.secondary} style={styles.statIcon} />
-      <Text style={styles.statValue}>{stat.value}</Text>
-      <Text style={styles.statTitle}>{stat.title}</Text>
-    </View>
-  );
-
-  const renderBooking = ({ item }) => (
-    <View style={styles.bookingCard}>
-      <View style={styles.bookingHeader}>
-        <Text style={styles.clientName}>{item.client}</Text>
-        <View
-          style={[
-            styles.statusBadge,
-            {
-              backgroundColor:
-                item.status === 'Confirmed' ? Colors.success : Colors.warning,
-            },
-          ]}
-        >
-          <Text style={styles.statusText}>{item.status}</Text>
-        </View>
-      </View>
-      <View style={styles.destinationRow}>
-        <Ionicons name="location-outline" size={14} color={Colors.textLight} />
-        <Text style={styles.destination}>{item.destination}</Text>
-      </View>
-      <View style={styles.bookingFooter}>
-        <Text style={styles.amount}>{item.amount}</Text>
-        <Text style={styles.date}>{item.date}</Text>
-      </View>
-    </View>
-  );
 
   const renderSupplierRequest = ({ item }) => (
     <TouchableOpacity
@@ -453,11 +384,12 @@ const B2BDashboard = ({ navigation }) => {
           >
             <Ionicons name="chatbubble-ellipses-outline" size={24} color={Colors.secondary} />
           </TouchableOpacity>
+          {/* No onPress yet - there's no notification system behind this
+              icon. It previously showed a hardcoded "3" badge implying
+              unread alerts that were never real; removed rather than kept
+              as a silent lie. */}
           <TouchableOpacity style={styles.notificationButton}>
             <Ionicons name="notifications-outline" size={24} color={Colors.secondary} />
-            <View style={styles.notificationBadge}>
-              <Text style={styles.notificationCount}>3</Text>
-            </View>
           </TouchableOpacity>
         </View>
       </View>
@@ -516,14 +448,6 @@ const B2BDashboard = ({ navigation }) => {
           </View>
         </View>
 
-        {/* Stats Section - Admin only */}
-        {isAdmin && (
-          <View style={styles.statsSection}>
-            <Text style={styles.sectionTitle}>Overview</Text>
-            <View style={styles.statsGrid}>{adminStats.map(renderStatCard)}</View>
-          </View>
-        )}
-
         {/* Quick Actions - Admin only */}
         {isAdmin && renderAdminQuickActions()}
 
@@ -555,22 +479,6 @@ const B2BDashboard = ({ navigation }) => {
             )}
           </View>
         )}
-
-        {/* Recent Bookings */}
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Recent Bookings</Text>
-            <TouchableOpacity>
-              <Text style={styles.viewAll}>View All</Text>
-            </TouchableOpacity>
-          </View>
-          <FlatList
-            data={recentBookings}
-            renderItem={renderBooking}
-            keyExtractor={(item) => item.id.toString()}
-            scrollEnabled={false}
-          />
-        </View>
 
         {/* Features - Admin only */}
         {isAdmin && (
@@ -626,22 +534,6 @@ const styles = StyleSheet.create({
   },
   notificationButton: {
     position: 'relative',
-  },
-  notificationBadge: {
-    position: 'absolute',
-    top: -5,
-    right: -5,
-    backgroundColor: Colors.error,
-    borderRadius: 10,
-    width: 20,
-    height: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  notificationCount: {
-    fontSize: 12,
-    color: Colors.secondary,
-    fontWeight: 'bold',
   },
   welcomeSection: {
     padding: 20,
@@ -734,45 +626,11 @@ const styles = StyleSheet.create({
     marginTop: 6,
     alignSelf: 'flex-start',
   },
-  statsSection: {
-    padding: 20,
-  },
   sectionTitle: {
     fontSize: 20,
     fontWeight: 'bold',
     color: Colors.text,
     marginBottom: 15,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-  },
-  statCard: {
-    width: '48%',
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 15,
-    shadowColor: Colors.shadow,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-  statIcon: {
-    fontSize: 30,
-    marginBottom: 10,
-  },
-  statValue: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: Colors.secondary,
-  },
-  statTitle: {
-    fontSize: 14,
-    color: Colors.secondary,
-    opacity: 0.9,
-    marginTop: 5,
   },
   markupCard: {
     flexDirection: 'row',
@@ -985,28 +843,6 @@ const styles = StyleSheet.create({
     color: Colors.primary,
     fontWeight: '600',
   },
-  bookingCard: {
-    backgroundColor: Colors.card,
-    borderRadius: 12,
-    padding: 15,
-    marginBottom: 10,
-    shadowColor: Colors.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  bookingHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  clientName: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: Colors.text,
-  },
   statusBadge: {
     borderRadius: 8,
     paddingHorizontal: 10,
@@ -1016,31 +852,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.secondary,
     fontWeight: 'bold',
-  },
-  destination: {
-    fontSize: 14,
-    color: Colors.textLight,
-    marginBottom: 8,
-    marginLeft: 4,
-  },
-  destinationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  bookingFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  amount: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: Colors.primary,
-  },
-  date: {
-    fontSize: 12,
-    color: Colors.textMuted,
   },
   requestCard: {
     backgroundColor: Colors.card,
