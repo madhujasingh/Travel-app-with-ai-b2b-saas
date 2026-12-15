@@ -1328,6 +1328,69 @@ const FlightBookingScreen = ({ route, navigation }) => {
     }
   };
 
+  // Release PNR - TripJack's own term for cancelling a hold before paying
+  // (distinct from the Amendment cancellation flow below, which applies to
+  // an already-ticketed booking and can involve a refund). Per the Release
+  // PNR doc, success only means the release was accepted; the booking's own
+  // status needs a follow-up Booking Details call to confirm it actually
+  // flipped to UNCONFIRMED.
+  const doReleaseHold = async () => {
+    setBusy(true);
+    try {
+      const pnrs = Array.from(
+        new Set(
+          Object.values(bookingDetails?.itemInfos?.AIR?.travellerInfos?.[0]?.pnrDetails || {})
+        )
+      ).filter(Boolean);
+      const response = await fetch(`${API_CONFIG.BASE_URL}/flights/release-pnr`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ bookingId, pnrs }),
+      });
+      const data = await response.json();
+      if (!response.ok || data?.status?.success === false) {
+        throw parseTripJackError(data, 'Unable to release this hold right now.');
+      }
+
+      await wait(BOOKING_DETAILS_DELAY_MS);
+      const details = await fetchBookingDetails(bookingId);
+      setBookingDetails(details);
+
+      setCancelled(true);
+      await syncFlightBooking(token, {
+        bookingId,
+        summary: routeSummary(flights),
+        airlineCode: routeAirlineCode(flights),
+        totalFare: details?.order?.amount ?? totalWithSsr,
+        markupAmount,
+        convenienceFee,
+        customerTotal,
+        status: 'CANCELLED',
+      });
+      appAlert(
+        'Hold Released',
+        'This fare hold has been released and the seats are no longer reserved.',
+        [{ text: 'OK', onPress: () => navigation.replace('MyFlightBookings') }]
+      );
+    } catch (error) {
+      showTripJackErrorAlert('Release Hold', error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnhold = () => {
+    if (!bookingId) return;
+    appAlert(
+      'Release held fare?',
+      'This cancels your hold and frees the seats. You will need to search again if you change your mind.',
+      [
+        { text: 'Keep Hold', style: 'cancel' },
+        { text: 'Release Hold', style: 'destructive', onPress: doReleaseHold },
+      ]
+    );
+  };
+
   const openCancelReasonPicker = () => setCancelReasonPicker({ visible: true });
   const closeCancelReasonPicker = () => setCancelReasonPicker({ visible: false });
 
@@ -1783,6 +1846,12 @@ const FlightBookingScreen = ({ route, navigation }) => {
                 <Ionicons name="airplane" size={20} color={Colors.primary} />
               </View>
               <Text style={styles.routeSummaryText}>{routeSummary(flights)}</Text>
+              {holdAllowed ? (
+                <View style={styles.holdBadge}>
+                  <Ionicons name="time-outline" size={13} color={Colors.success} />
+                  <Text style={styles.holdBadgeText}>Hold Available</Text>
+                </View>
+              ) : null}
             </View>
             {!holdAllowed ? (
               <View style={styles.warningBanner}>
@@ -2481,6 +2550,13 @@ const FlightBookingScreen = ({ route, navigation }) => {
               </TouchableOpacity>
             ) : null}
 
+            {phase === 'held' && !isFailed && !isCancelled ? (
+              <TouchableOpacity style={styles.dangerButton} onPress={handleUnhold} disabled={busy}>
+                <Ionicons name="close-circle-outline" size={15} color={Colors.error} />
+                <Text style={styles.dangerButtonText}>UnHold (Release Fare)</Text>
+              </TouchableOpacity>
+            ) : null}
+
             <TouchableOpacity style={styles.secondaryButton} onPress={handleRefreshStatus} disabled={busy}>
               <Ionicons name="refresh" size={15} color={Colors.primaryDark} />
               <Text style={styles.secondaryButtonText}>Refresh Status</Text>
@@ -2881,6 +2957,20 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
     color: Colors.text,
+  },
+  holdBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#E3F5E5',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  holdBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.success,
   },
   warningBanner: {
     flexDirection: 'row',
