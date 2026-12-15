@@ -1763,6 +1763,38 @@ const FlightBookingScreen = ({ route, navigation }) => {
 
   const pnrEntries = Object.entries(bookingDetails?.itemInfos?.AIR?.travellerInfos?.[0]?.pnrDetails || {});
   const ticketEntries = Object.entries(bookingDetails?.itemInfos?.AIR?.travellerInfos?.[0]?.ticketNumberDetails || {});
+
+  // Verified live against a real hold (TripJack doesn't document this field
+  // clearly): itemInfos.AIR.timeLimit is the actual hold-expiry instant, a
+  // flat 6 hours after order.createdOn in testing. Ticks once a second while
+  // held so the countdown matches TripJack's own app.
+  const holdTimeLimit = bookingDetails?.itemInfos?.AIR?.timeLimit || null;
+  const [holdSecondsLeft, setHoldSecondsLeft] = useState(null);
+
+  useEffect(() => {
+    if (phase !== 'held' || !holdTimeLimit) {
+      setHoldSecondsLeft(null);
+      return undefined;
+    }
+    const tick = () => {
+      const diffMs = new Date(holdTimeLimit).getTime() - Date.now();
+      setHoldSecondsLeft(Math.max(0, Math.floor(diffMs / 1000)));
+    };
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [phase, holdTimeLimit]);
+
+  const holdExpired = holdSecondsLeft === 0;
+
+  const formatHoldCountdown = (totalSeconds) => {
+    if (totalSeconds == null) return null;
+    const h = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
+    const m = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+    const s = String(totalSeconds % 60).padStart(2, '0');
+    return `${h}H : ${m}M : ${s}S`;
+  };
+
   const isCancelled = cancelled || bookingDetails?.order?.status === 'CANCELLED';
   // ABORTED/FAILED are terminal-dead per TripJack's status contract (same
   // vocabulary as the hotel flow) - distinct from a legitimate ON_HOLD/PENDING
@@ -2489,6 +2521,8 @@ const FlightBookingScreen = ({ route, navigation }) => {
                   ? 'Your tickets are booked and ready.'
                   : phase === 'confirming'
                   ? 'Confirming and processing your payment…'
+                  : holdExpired
+                  ? 'This hold has expired. Please search again to rebook.'
                   : 'Complete payment to confirm your seats.'}
               </Text>
             </View>
@@ -2498,6 +2532,24 @@ const FlightBookingScreen = ({ route, navigation }) => {
                 <Text style={styles.metaLabel}>Booking ID</Text>
                 <Text style={styles.metaValue}>{bookingId}</Text>
               </View>
+              {phase === 'held' && holdTimeLimit ? (
+                <>
+                  <View style={styles.metaRow}>
+                    <Text style={styles.metaLabel}>Hold Expires</Text>
+                    <Text style={styles.metaValue}>
+                      {new Date(holdTimeLimit).toLocaleString('en-IN', {
+                        day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+                      })}
+                    </Text>
+                  </View>
+                  <View style={styles.metaRow}>
+                    <Text style={styles.metaLabel}>Time Left</Text>
+                    <Text style={[styles.metaValue, holdExpired && { color: Colors.error }]}>
+                      {holdExpired ? 'Expired' : formatHoldCountdown(holdSecondsLeft)}
+                    </Text>
+                  </View>
+                </>
+              ) : null}
               <View style={styles.metaRow}>
                 <Text style={styles.metaLabel}>Route</Text>
                 <Text style={styles.metaValue}>{routeSummary(flights)}</Text>
@@ -2543,9 +2595,13 @@ const FlightBookingScreen = ({ route, navigation }) => {
             </View>
 
             {phase !== 'confirmed' && !isFailed && !isCancelled ? (
-              <TouchableOpacity style={styles.primaryButton} onPress={handleConfirmAndPay} disabled={busy}>
+              <TouchableOpacity
+                style={[styles.primaryButton, holdExpired && styles.primaryButtonDisabled]}
+                onPress={handleConfirmAndPay}
+                disabled={busy || holdExpired}
+              >
                 <Text style={styles.primaryButtonText}>
-                  {phase === 'confirming' ? 'Confirming & Paying…' : 'Confirm & Pay'}
+                  {phase === 'confirming' ? 'Confirming & Paying…' : holdExpired ? 'Hold Expired' : 'Confirm & Pay'}
                 </Text>
               </TouchableOpacity>
             ) : null}
@@ -3385,6 +3441,9 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
     marginTop: 8,
+  },
+  primaryButtonDisabled: {
+    backgroundColor: Colors.textMuted,
   },
   primaryButtonText: {
     color: Colors.secondary,
