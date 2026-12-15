@@ -648,6 +648,11 @@ const mapFlightsFromResponse = (data) => {
         cabinBaggage: baggage.carry,
         fareType: priceOption?.fareIdentifier || 'PUBLISHED',
         fareTags: getFareTags(adultFare),
+        // Already present in the search response itself (no review call
+        // needed) - same !== false treatment as FlightBookingScreen's
+        // holdAllowed, so a missing flag reads as "allowed" rather than
+        // silently hiding the badge.
+        isHoldAllowed: priceOption?.isBA !== false,
         // The Review API expects exactly one price id per leg.
         priceIds: priceOption?.id ? [priceOption.id] : [],
         passengerPricing: getPassengerPricing(priceOption?.fd),
@@ -684,6 +689,7 @@ const mapFlightsFromResponse = (data) => {
       existingCard.cabinBaggage = bestFare.cabinBaggage;
       existingCard.fareType = bestFare.fareType;
       existingCard.fareTags = bestFare.fareTags;
+      existingCard.isHoldAllowed = bestFare.isHoldAllowed;
       existingCard.priceIds = bestFare.priceIds;
       existingCard.passengerPricing = bestFare.passengerPricing;
       return;
@@ -761,6 +767,7 @@ const mapFlightsFromResponse = (data) => {
       cabinBaggage: defaultFare.cabinBaggage,
       fareType: defaultFare.fareType,
       fareTags: defaultFare.fareTags,
+      isHoldAllowed: defaultFare.isHoldAllowed,
       priceIds: defaultFare.priceIds,
       passengerPricing: defaultFare.passengerPricing,
     };
@@ -1918,6 +1925,7 @@ const FlightsScreen = ({ navigation, route }) => {
       cabinBaggage: fare.cabinBaggage,
       fareType: fare.fareType,
       fareTags: fare.fareTags,
+      isHoldAllowed: fare.isHoldAllowed,
       priceIds: fare.priceIds,
       passengerPricing: fare.passengerPricing,
       sri: fare.sri,
@@ -2214,6 +2222,12 @@ const FlightsScreen = ({ navigation, route }) => {
               <Ionicons name="bag-handle-outline" size={11} color={Colors.primaryDark} />
               <Text style={styles.amenityText}>{selectedFare.cabinBaggage}</Text>
             </View>
+            {selectedFare.isHoldAllowed && (
+              <View style={[styles.amenityBadge, styles.holdAmenityBadge]}>
+                <Ionicons name="time-outline" size={11} color={Colors.success} />
+                <Text style={[styles.amenityText, styles.holdAmenityText]}>Hold</Text>
+              </View>
+            )}
             {!hasFareChoice && (
               <>
                 <View style={[styles.amenityBadge, styles.fareTypeBadge]}>
@@ -6000,6 +6014,12 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: Colors.textLight,
     fontWeight: '600',
+  },
+  holdAmenityBadge: {
+    backgroundColor: '#E3F5E5',
+  },
+  holdAmenityText: {
+    color: Colors.success,
   },
   fareTypeBadge: {
     backgroundColor: Colors.primarySoft,
