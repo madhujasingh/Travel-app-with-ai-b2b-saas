@@ -1764,10 +1764,12 @@ const FlightBookingScreen = ({ route, navigation }) => {
   const pnrEntries = Object.entries(bookingDetails?.itemInfos?.AIR?.travellerInfos?.[0]?.pnrDetails || {});
   const ticketEntries = Object.entries(bookingDetails?.itemInfos?.AIR?.travellerInfos?.[0]?.ticketNumberDetails || {});
 
-  // Verified live against a real hold (TripJack doesn't document this field
-  // clearly): itemInfos.AIR.timeLimit is the actual hold-expiry instant, a
-  // flat 6 hours after order.createdOn in testing. Ticks once a second while
-  // held so the countdown matches TripJack's own app.
+  // Verified live against real holds (TripJack doesn't document this field
+  // clearly): itemInfos.AIR.timeLimit is the actual hold-expiry instant,
+  // read fresh from booking-details each time - NOT a fixed window. Testing
+  // showed it varies by airline/fare (IndiGo gave 6 hours, Air India gave 3
+  // on the same route), so this must never be hardcoded. Ticks once a
+  // second while held so the countdown matches TripJack's own app.
   const holdTimeLimit = bookingDetails?.itemInfos?.AIR?.timeLimit || null;
   const [holdSecondsLeft, setHoldSecondsLeft] = useState(null);
 
