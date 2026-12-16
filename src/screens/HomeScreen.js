@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ImageBackground,
   View,
   Text,
   StyleSheet,
@@ -27,16 +26,7 @@ import WebHero from '../components/web/WebHero';
 import WebSearchPanel from '../components/web/WebSearchPanel';
 import WebField from '../components/web/WebField';
 import { useAuth } from '../context/AuthContext';
-
-const SERVICE_IMAGES = {
-  landPackage: require('../../assets/services/land-package.png'),
-  flights: require('../../assets/services/flights.png'),
-  hotels: require('../../assets/services/hotels.png'),
-  groupPlanner: require('../../assets/services/group-planner.png'),
-  activities: require('../../assets/services/activities.png'),
-  cabs: require('../../assets/services/cabs.png'),
-  tripsafe: require('../../assets/services/tripsafe.png'),
-};
+import SERVICE_IMAGES from '../data/serviceImages';
 
 const HERO_IMAGE = require('../../assets/home/hero-sunset.jpg');
 
@@ -193,6 +183,7 @@ const HomeScreen = ({ navigation }) => {
             subtitle="Tell us your budget, where you're headed, or both - we'll build the itinerary around it."
             activeProduct="home"
             image={HERO_IMAGE}
+            tightBottom
           >
             <WebSearchPanel onSearch={handleSearch}>
               <WebField
@@ -238,20 +229,9 @@ const HomeScreen = ({ navigation }) => {
             </WebSearchPanel>
           </WebHero>
         ) : (
-        <ImageBackground
-          source={HERO_IMAGE}
-          style={[styles.header, isDesktop && styles.headerDesktop]}
-          imageStyle={styles.headerImage}
-        >
-          {/* The photo is a bright sky and sunset, and the titles are white -
-              without this they wash out completely. Darkest at the bottom,
-              where the wordmark and tagline sit. */}
-          <LinearGradient
-            colors={['rgba(12,10,9,0.18)', 'rgba(12,10,9,0.34)', 'rgba(12,10,9,0.62)']}
-            style={StyleSheet.absoluteFill}
-          />
-
+        <View style={styles.header}>
           <View style={styles.headerRow}>
+            <Text style={styles.appName}>MyItineri</Text>
             <TouchableOpacity
               style={styles.iconButton}
               onPress={() => requireAuth(() => navigation.navigate('ChatInbox'), 'Sign in to view your messages.')}
@@ -260,11 +240,7 @@ const HomeScreen = ({ navigation }) => {
               <Ionicons name="chatbubble-ellipses-outline" size={20} color={Colors.secondary} />
             </TouchableOpacity>
           </View>
-
-          <Text style={styles.greeting}>Welcome to</Text>
-          <Text style={styles.appName}>MyItineri</Text>
-          <Text style={styles.subtitle}>Make My Itinerary</Text>
-        </ImageBackground>
+        </View>
         )}
 
         {/* Content sheet - overlaps the header's rounded bottom edge. PageSection
@@ -274,43 +250,35 @@ const HomeScreen = ({ navigation }) => {
 
           {/* Services Section - Activities is deliberately just a 5th item
               in this same grid/style (not a separate banner), so it reads
-              as part of the group rather than a bolted-on extra. */}
-          <View style={styles.servicesSection}>
-            <Text style={styles.sectionTitle}>Our Services</Text>
-            <View style={[styles.servicesContainer, isDesktop && styles.servicesContainerDesktop]}>
-              {services.map((service) => (
-                <TouchableOpacity
-                  key={service.id}
-                  style={[styles.serviceCard, isDesktop && styles.serviceCardDesktop]}
-                  onPress={() => navigation.navigate(service.screen)}
-                  activeOpacity={0.85}
-                >
-                  <LinearGradient
-                    colors={[Colors.primarySoft, Colors.accentBlueSoft]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.serviceCardGradient}
+              as part of the group rather than a bolted-on extra.
+              Desktop drops this entirely: WebHero's WebProductTiles above
+              (in the "Make My Itinerary" hero) now shows these same real
+              icons, so a second copy here would just be a duplicate - phone
+              and mobile web keep it, since neither has that hero tile row. */}
+          {!isDesktop && (
+            <View style={styles.servicesSection}>
+              <Text style={styles.sectionTitle}>Our Services</Text>
+              <View style={styles.servicesContainer}>
+                {services.map((service) => (
+                  <TouchableOpacity
+                    key={service.id}
+                    style={styles.serviceCard}
+                    onPress={() => navigation.navigate(service.screen)}
+                    activeOpacity={0.7}
                   >
                     {service.image ? (
-                      <View style={styles.serviceImageWrap}>
-                        <Image source={service.image} style={styles.serviceImage} resizeMode="cover" />
-                      </View>
+                      <Image source={service.image} style={styles.serviceImage} resizeMode="contain" />
                     ) : (
-                      <View style={[styles.serviceImageWrap, styles.serviceIconFallback]}>
-                        <Ionicons name={service.icon} size={22} color={Colors.primaryDark} />
+                      <View style={styles.serviceIconFallback}>
+                        <Ionicons name={service.icon} size={30} color={Colors.primaryDark} />
                       </View>
                     )}
-                    <View style={styles.serviceTextWrap}>
-                      <Text style={styles.serviceTitle}>{service.title}</Text>
-                      <Text style={styles.serviceSubtitle} numberOfLines={2}>
-                        {service.subtitle}
-                      </Text>
-                    </View>
-                  </LinearGradient>
-                </TouchableOpacity>
-              ))}
+                    <Text style={styles.serviceTitle} numberOfLines={1}>{service.title}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
-          </View>
+          )}
 
           {/* Deals banner */}
           <TouchableOpacity
@@ -616,9 +584,6 @@ const HomeScreen = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
-  // The hero keeps its rounded bottom corners, so the photo has to be clipped
-  // to the same radius or it squares them off.
-  headerImage: { borderBottomLeftRadius: 32, borderBottomRightRadius: 32 },
   container: {
     flex: 1,
     backgroundColor: Colors.primary,
@@ -630,17 +595,20 @@ const styles = StyleSheet.create({
   containerDesktop: {
     backgroundColor: Colors.background,
   },
+  // Plain brand-color bar, not a photo - just the wordmark and the message
+  // icon, so this is short instead of the old photo hero's full height.
   header: {
+    backgroundColor: Colors.primary,
     paddingHorizontal: 22,
     paddingTop: 16,
-    paddingBottom: 60,
+    paddingBottom: 22,
     borderBottomLeftRadius: 32,
     borderBottomRightRadius: 32,
-    overflow: 'hidden',
   },
   headerRow: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 10,
   },
   talkFloatingButton: {
@@ -672,27 +640,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  greeting: {
-    marginTop: 18,
-    fontSize: 15,
-    color: Colors.secondary,
-    opacity: 0.9,
-  },
   appName: {
-    fontSize: 38,
+    fontSize: 24,
     fontWeight: '800',
     color: Colors.secondary,
-    marginTop: 2,
-  },
-  subtitle: {
-    fontSize: 13,
-    color: Colors.secondary,
-    opacity: 0.92,
-    marginTop: 6,
   },
   contentSheet: {
     backgroundColor: Colors.background,
-    marginTop: -36,
+    // Smaller overlap than before - the header itself shrank a lot once it
+    // stopped being a full photo hero, so the old -36 overlap would have
+    // pulled this up over the message icon button.
+    marginTop: -16,
     // Overridden on desktop - see contentSheetDesktop.
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
@@ -719,16 +677,6 @@ const styles = StyleSheet.create({
 
   // Five services in one row reads as a website nav strip; the 2-up phone grid
   // stretches each card to ~580px on a 1200px column and looks broken.
-  servicesContainerDesktop: {
-    flexWrap: 'nowrap',
-    gap: 14,
-  },
-
-  serviceCardDesktop: {
-    width: 'auto',
-    flex: 1,
-    marginBottom: 0,
-  },
   servicesSection: {
     paddingHorizontal: 20,
     paddingTop: 22,
@@ -742,63 +690,38 @@ const styles = StyleSheet.create({
   },
   servicesContainer: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     flexWrap: 'wrap',
+    justifyContent: 'space-between',
   },
-  // White bg matches the source illustrations' own backdrop exactly, so the
-  // image blends into the card with no visible seam at its edges.
-  // Shadow lives on the outer (non-clipping) touchable; the gradient below
-  // owns the border/radius/overflow-hidden clip, since a shadow and
-  // overflow:hidden don't play well on the same element.
+  // No card/border/shadow - just the icon's own shape and a label under it,
+  // like a home-screen app icon rather than a boxed tile.
   serviceCard: {
-    // Overridden to flex: 1 inside servicesContainerDesktop's nowrap row.
-    width: '48%',
-    borderRadius: 18,
-    marginBottom: 12,
-    shadowColor: Colors.shadow,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    elevation: 3,
+    width: '31%',
+    alignItems: 'center',
+    marginBottom: 20,
   },
-  serviceCardGradient: {
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    padding: 14,
-    overflow: 'hidden',
-  },
-  // A small icon-sized crop of the illustration, not a hero image - fixed
-  // 44x44 pixels (not aspectRatio/percentage) so it stays tiny regardless
-  // of card width. White bg matches the source PNGs' own backdrop, so the
-  // icon still reads cleanly against the new gradient card behind it.
-  serviceImageWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    overflow: 'hidden',
-    backgroundColor: Colors.card,
-    marginBottom: 10,
+  // The source PNGs are already self-contained rounded-icon illustrations
+  // (soft corners, pale backdrop baked into the art itself), so this no
+  // longer needs its own background/border/clip on top of that - it used to
+  // double-box the icon. "contain" (not "cover") so the whole icon shows at
+  // this size instead of being cropped to fill a fixed frame.
+  serviceImage: {
+    width: 56,
+    height: 56,
+    marginBottom: 8,
   },
   serviceIconFallback: {
+    width: 56,
+    height: 56,
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 8,
   },
-  serviceImage: {
-    width: '100%',
-    height: '100%',
-  },
-  serviceTextWrap: {},
   serviceTitle: {
-    fontSize: 14,
+    fontSize: 12.5,
     fontWeight: '800',
     color: Colors.text,
-    marginBottom: 2,
-  },
-  serviceSubtitle: {
-    fontSize: 11.5,
-    color: Colors.textLight,
-    lineHeight: 15,
+    textAlign: 'center',
   },
   dealsBanner: {
     flexDirection: 'row',

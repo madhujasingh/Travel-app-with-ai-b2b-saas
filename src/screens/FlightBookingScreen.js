@@ -4,6 +4,7 @@ import {
   Animated,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StatusBar,
@@ -17,6 +18,7 @@ import useResponsive from '../hooks/useResponsive';
 import { appAlert } from '../utils/appAlert';
 import { useMarkup } from '../context/MarkupContext';
 import CouponField from '../components/CouponField';
+import PhoneInput from '../components/PhoneInput';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -346,8 +348,58 @@ const FlightBookingScreen = ({ route, navigation }) => {
   // Customers see one all-in fare - those two are our margin, not a supplier
   // line, and itemising them just invites "what is this charge?".
   const isStaffViewer = !!user?.role && user.role !== 'CUSTOMER';
-  const { flights, reviewResponse, passengerCounts, bookingId: resumeBookingId, openCancel } = route.params || {};
+  // A browser refresh drops navigation params, which used to leave this screen
+  // blank (no review, so no baggage/seats/fare). On web, keep the review
+  // payload in sessionStorage and fall back to it when params are missing.
+  const REVIEW_CACHE_KEY = 'itinera.flightBooking.review';
+  // React Navigation serialises route params into the page URL on web, so a
+  // refresh hands back "reviewResponse=[object Object]" - a truthy string with
+  // nothing in it. Only an object that really carries the fare counts.
+  const rawParams = route.params || {};
+  const hasRealReview = !!rawParams.reviewResponse && typeof rawParams.reviewResponse === 'object'
+    && !!rawParams.reviewResponse.totalPriceInfo;
+  const liveParams = hasRealReview
+    ? rawParams
+    : { bookingId: rawParams.bookingId, openCancel: rawParams.openCancel };
+  const restoredParams = useRef(undefined);
+  if (restoredParams.current === undefined) {
+    restoredParams.current = null;
+    if (Platform.OS === 'web' && !hasRealReview && !liveParams.bookingId) {
+      try {
+        const raw = window.sessionStorage.getItem(REVIEW_CACHE_KEY);
+        const saved = raw ? JSON.parse(raw) : null;
+        // A fare review only stays bookable for a short while, so an old
+        // snapshot is worse than starting over.
+        if (saved?.reviewResponse?.totalPriceInfo && Date.now() - (saved.savedAt || 0) < 15 * 60 * 1000) {
+          restoredParams.current = saved;
+        }
+      } catch (e) {
+        restoredParams.current = null;
+      }
+    }
+  }
+  const effectiveParams = restoredParams.current || liveParams;
+  const { flights, reviewResponse, passengerCounts, bookingId: resumeBookingId, openCancel } = effectiveParams;
   const isResume = !reviewResponse;
+  const lostSession = isResume && !resumeBookingId;
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    try {
+      if (hasRealReview) {
+        window.sessionStorage.setItem(
+          REVIEW_CACHE_KEY,
+          JSON.stringify({
+            flights: liveParams.flights,
+            reviewResponse: liveParams.reviewResponse,
+            passengerCounts: liveParams.passengerCounts,
+            savedAt: Date.now(),
+          })
+        );
+      }
+    } catch (e) {
+      // storage full/unavailable - refresh just won't restore
+    }
+  }, []);
   const autoCancelHandled = useRef(false);
   // Lets the top section tabs ("Passenger Details" / "Baggage & Meal" /
   // "Seats") jump-scroll the form instead of making the user hunt through
@@ -359,14 +411,19 @@ const FlightBookingScreen = ({ route, navigation }) => {
   const conditions = reviewResponse?.conditions || {};
   const totalFare = Number(reviewResponse?.totalPriceInfo?.totalFareDetail?.fC?.TF || 0);
 
-  const [phase, setPhase] = useState(isResume ? 'loading' : 'form');
+  const [phase, setPhase] = useState(lostSession ? 'expired' : isResume ? 'loading' : 'form');
   const [bookingId, setBookingId] = useState(resumeBookingId || reviewResponse?.bookingId || null);
   const [travellers, setTravellers] = useState(buildDefaultTravellers(passengerCounts));
   // Default to the logged-in user's own contact details, not a placeholder -
   // this is where TripJack actually sends the PNR/ticket confirmation, so a
   // leftover fake address here means the real customer never receives it.
   const [deliveryEmail, setDeliveryEmail] = useState(user?.email || '');
-  const [deliveryPhone, setDeliveryPhone] = useState(user?.phone && user.phone !== '0000000000' ? user.phone : '');
+  const [deliveryPhone, setDeliveryPhone] = useState(() => {
+    const raw = (user?.phone || '').replace(/[\s-]/g, '');
+    if (!raw || raw === '0000000000') return '';
+    if (raw.startsWith('+')) return raw;
+    return /^\d{10}$/.test(raw) ? `+91${raw}` : raw;
+  });
   const [gstNumber, setGstNumber] = useState('');
   const [gstRegisteredName, setGstRegisteredName] = useState('');
   const [gstEmail, setGstEmail] = useState('');
@@ -911,7 +968,7 @@ const FlightBookingScreen = ({ route, navigation }) => {
   };
 
   useEffect(() => {
-    if (!isResume) return;
+    if (!isResume || lostSession) return;
     (async () => {
       try {
         const data = await fetchBookingDetails(resumeBookingId);
@@ -937,6 +994,12 @@ const FlightBookingScreen = ({ route, navigation }) => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openCancel, phase, cancelled, bookingDetails]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && ['held', 'confirming', 'confirmed'].includes(phase)) {
+      try { window.sessionStorage.removeItem('itinera.flightBooking.review'); } catch (e) { /* ignore */ }
+    }
+  }, [phase]);
 
   const updateTraveller = (index, field, value) => {
     setTravellers((prev) => prev.map((t, i) => (i === index ? { ...t, [field]: value } : t)));
@@ -1104,7 +1167,7 @@ const FlightBookingScreen = ({ route, navigation }) => {
     // Example (+919500112233)" - a number without one either gets rejected
     // by TripJack or silently fails to deliver the ticket to the customer.
     if (!/^\+\d{7,15}$/.test(deliveryPhone.trim())) {
-      return 'Enter a valid contact phone number with country code (e.g. +919876543210).';
+      return 'Enter a valid mobile number.';
     }
 
     const gstFilled = [gstNumber, gstRegisteredName, gstMobile, gstEmail, gstAddress].some((v) => v.trim());
@@ -1813,7 +1876,9 @@ const FlightBookingScreen = ({ route, navigation }) => {
       navigation.replace('MyFlightBookings');
       return;
     }
-    navigation.goBack();
+    // Refreshing the page empties the history, and goBack() then does nothing.
+    if (navigation.canGoBack()) navigation.goBack();
+    else navigation.navigate('Flights');
   };
 
   return (
@@ -1869,6 +1934,21 @@ const FlightBookingScreen = ({ route, navigation }) => {
         onScroll={handleFormScroll}
         scrollEventThrottle={32}
       >
+        {phase === 'expired' ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Your session has expired</Text>
+            <Text style={{ color: Colors.textMuted, marginVertical: 10 }}>
+              Fare details are cleared when the page is refreshed. Please search again to continue.
+            </Text>
+            <TouchableOpacity
+              style={{ backgroundColor: Colors.primary, borderRadius: 12, paddingVertical: 12, alignItems: 'center' }}
+              onPress={() => navigation.navigate('Flights')}
+            >
+              <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Search flights again</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {phase === 'loading' ? (
           <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />
         ) : null}
@@ -2041,12 +2121,10 @@ const FlightBookingScreen = ({ route, navigation }) => {
                 placeholderTextColor={Colors.textMuted}
                 autoCapitalize="none"
               />
-              <TextInput
-                style={styles.input}
+              <PhoneInput
                 value={deliveryPhone}
                 onChangeText={setDeliveryPhone}
-                placeholder="Phone (+countrycode...)"
-                placeholderTextColor={Colors.textMuted}
+                placeholder="Mobile number"
               />
             </View>
 
@@ -2126,12 +2204,10 @@ const FlightBookingScreen = ({ route, navigation }) => {
                   placeholderTextColor={Colors.textMuted}
                   autoCapitalize="none"
                 />
-                <TextInput
-                  style={styles.input}
+                <PhoneInput
                   value={emergencyPhone}
                   onChangeText={setEmergencyPhone}
-                  placeholder="Contact Phone"
-                  placeholderTextColor={Colors.textMuted}
+                  placeholder="Contact phone"
                 />
               </View>
             ) : null}
@@ -2954,14 +3030,18 @@ const styles = StyleSheet.create({
     // (especially the bold/active tab) and clip the top of the glyphs -
     // fixing the height directly rather than relying on the ScrollView to
     // size itself from content.
-    height: 50,
+    height: 52,
+    minHeight: 52,
     flexGrow: 0,
+    flexShrink: 0,
     backgroundColor: Colors.card,
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
   },
   sectionTab: {
     paddingHorizontal: 16,
+    paddingVertical: 8,
+    height: 52,
     justifyContent: 'center',
     borderBottomWidth: 2,
     borderBottomColor: 'transparent',
@@ -2971,6 +3051,7 @@ const styles = StyleSheet.create({
   },
   sectionTabText: {
     fontSize: 13,
+    lineHeight: 20,
     fontWeight: '600',
     color: Colors.textMuted,
   },

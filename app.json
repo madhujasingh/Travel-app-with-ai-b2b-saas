@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "travelApp2",
+    "name": "MyItineri",
     "slug": "travelApp2",
     "owner": "madhujasingh",
     "scheme": "travelapp2",
@@ -15,7 +15,12 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.madhujasingh.travelapp2"
+      "bundleIdentifier": "com.madhujasingh.travelapp2",
+      "buildNumber": "1",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "usesAppleSignIn": true
     },
     "android": {
       "package": "com.madhujasingh.travelapp2",
@@ -29,7 +34,8 @@
         "googleMaps": {
           "apiKey": "REPLACE_WITH_GOOGLE_MAPS_ANDROID_API_KEY"
         }
-      }
+      },
+      "versionCode": 1
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -49,7 +55,8 @@
         {
           "photosPermission": "Allow MyItineri to access your photos to upload promo banner images."
         }
-      ]
+      ],
+      "expo-apple-authentication"
     ]
   }
 }

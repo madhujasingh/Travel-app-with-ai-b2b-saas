@@ -15,6 +15,14 @@ import { appAlert } from '../utils/appAlert';
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
+// Native-only; required lazily so the web and Android bundles never load it.
+// App Store build switch: Apple requires Sign in with Apple whenever another
+// third-party login (Google) is offered on iOS. Until both ship together, iOS
+// shows email + password only. Set EXPO_PUBLIC_ENABLE_SOCIAL_LOGIN=true to turn
+// Google and Apple on for iOS. Android and web are unaffected.
+const SOCIAL_LOGIN_ENABLED =
+  Platform.OS !== 'ios' || process.env.EXPO_PUBLIC_ENABLE_SOCIAL_LOGIN === 'true';
+const AppleAuthentication = Platform.OS === 'ios' && SOCIAL_LOGIN_ENABLED ? require('expo-apple-authentication') : null;
 import * as Google from 'expo-auth-session/providers/google';
 import * as AuthSession from 'expo-auth-session';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -45,6 +53,224 @@ const LoginScreen = () => {
   const [signUpForm, setSignUpForm] = useState(INITIAL_SIGN_UP);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  // Forgot password: null (hidden) -> 'request' (enter email) -> 'reset' (enter code + new password)
+  const [forgotStep, setForgotStep] = useState(null);
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotForm, setForgotForm] = useState({ email: '', code: '', password: '', confirm: '' });
+  const [appleAvailable, setAppleAvailable] = useState(false);
+  const [appleLoading, setAppleLoading] = useState(false);
+
+  useEffect(() => {
+    if (!AppleAuthentication) return;
+    AppleAuthentication.isAvailableAsync().then(setAppleAvailable).catch(() => setAppleAvailable(false));
+  }, []);
+
+  const postAuth = async (path, body) => {
+    const res = await fetch(`${API_CONFIG.BASE_URL}/auth/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    let data = {};
+    try {
+      data = await res.json();
+    } catch (e) {
+      data = {};
+    }
+    if (!res.ok) throw new Error(data?.message || data?.error || 'Something went wrong. Please try again.');
+    return data;
+  };
+
+  const openForgot = () => {
+    setForgotForm({ email: signInForm.email.trim(), code: '', password: '', confirm: '' });
+    setForgotStep('request');
+  };
+
+  const closeForgot = () => {
+    setForgotStep(null);
+    setForgotForm({ email: '', code: '', password: '', confirm: '' });
+  };
+
+  const handleForgotRequest = async () => {
+    const email = forgotForm.email.trim();
+    if (!email || !email.includes('@')) {
+      appAlert('Forgot password', 'Please enter the email you signed up with.');
+      return;
+    }
+    setForgotLoading(true);
+    try {
+      const data = await postAuth('forgot-password', { email });
+      appAlert('Check your email', data.message);
+      setForgotStep('reset');
+    } catch (error) {
+      appAlert('Forgot password', error.message);
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleForgotReset = async () => {
+    if (!/^\d{6}$/.test(forgotForm.code.trim())) {
+      appAlert('Reset password', 'Enter the 6-digit code from your email.');
+      return;
+    }
+    if (forgotForm.password.length < 6) {
+      appAlert('Reset password', 'Password must be at least 6 characters.');
+      return;
+    }
+    if (forgotForm.password !== forgotForm.confirm) {
+      appAlert('Reset password', 'The two passwords do not match.');
+      return;
+    }
+    setForgotLoading(true);
+    try {
+      const data = await postAuth('reset-password', {
+        email: forgotForm.email.trim(),
+        code: forgotForm.code.trim(),
+        newPassword: forgotForm.password,
+      });
+      appAlert('Password reset', data.message);
+      setSignInForm((current) => ({ ...current, email: forgotForm.email.trim(), password: '' }));
+      closeForgot();
+    } catch (error) {
+      appAlert('Reset password', error.message);
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const renderForgotForm = () => (
+    <>
+      <Text style={styles.cardTitle}>
+        Reset <Text style={styles.cardTitleAccent}>Password</Text>
+      </Text>
+      <Text style={styles.cardSubtitle}>
+        {forgotStep === 'request'
+          ? "Enter your email and we'll send you a 6-digit code."
+          : `Enter the code we sent to ${forgotForm.email} and choose a new password.`}
+      </Text>
+
+      {forgotStep === 'request' ? (
+        <>
+          <Text style={styles.label}>Email</Text>
+          <TextInput
+            style={styles.input}
+            value={forgotForm.email}
+            onChangeText={(value) => setForgotForm((f) => ({ ...f, email: value }))}
+            autoCapitalize="none"
+            keyboardType="email-address"
+            placeholder="you@example.com"
+            placeholderTextColor={Colors.textMuted}
+          />
+          <TouchableOpacity
+            style={[styles.primaryButton, forgotLoading && styles.buttonDisabled]}
+            onPress={handleForgotRequest}
+            disabled={forgotLoading}
+          >
+            {forgotLoading ? (
+              <ActivityIndicator color={Colors.secondary} />
+            ) : (
+              <Text style={styles.primaryButtonText}>Send code</Text>
+            )}
+          </TouchableOpacity>
+        </>
+      ) : (
+        <>
+          <Text style={styles.label}>6-digit code</Text>
+          <TextInput
+            style={styles.input}
+            value={forgotForm.code}
+            onChangeText={(value) => setForgotForm((f) => ({ ...f, code: value.replace(/\D/g, '').slice(0, 6) }))}
+            keyboardType="number-pad"
+            maxLength={6}
+            placeholder="123456"
+            placeholderTextColor={Colors.textMuted}
+          />
+          <Text style={styles.label}>New password</Text>
+          <TextInput
+            style={styles.input}
+            value={forgotForm.password}
+            onChangeText={(value) => setForgotForm((f) => ({ ...f, password: value }))}
+            secureTextEntry
+            autoCapitalize="none"
+            placeholder="Minimum 6 characters"
+            placeholderTextColor={Colors.textMuted}
+          />
+          <Text style={styles.label}>Confirm new password</Text>
+          <TextInput
+            style={styles.input}
+            value={forgotForm.confirm}
+            onChangeText={(value) => setForgotForm((f) => ({ ...f, confirm: value }))}
+            secureTextEntry
+            autoCapitalize="none"
+            placeholder="Re-enter password"
+            placeholderTextColor={Colors.textMuted}
+          />
+          <TouchableOpacity
+            style={[styles.primaryButton, forgotLoading && styles.buttonDisabled]}
+            onPress={handleForgotReset}
+            disabled={forgotLoading}
+          >
+            {forgotLoading ? (
+              <ActivityIndicator color={Colors.secondary} />
+            ) : (
+              <Text style={styles.primaryButtonText}>Reset password</Text>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.switchPrompt} onPress={handleForgotRequest} disabled={forgotLoading}>
+            <Text style={styles.switchPromptLink}>Send a new code</Text>
+          </TouchableOpacity>
+        </>
+      )}
+
+      <TouchableOpacity style={styles.switchPrompt} onPress={closeForgot}>
+        <Text style={styles.switchPromptText}>
+          Back to <Text style={styles.switchPromptLink}>Sign In</Text>
+        </Text>
+      </TouchableOpacity>
+    </>
+  );
+
+  const handleAppleSignIn = async () => {
+    setAppleLoading(true);
+    try {
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+      if (!credential.identityToken) {
+        throw new Error('No identity token received from Apple.');
+      }
+      // Apple only returns the name the first time this user signs in.
+      const fullName = [credential.fullName?.givenName, credential.fullName?.familyName]
+        .filter(Boolean)
+        .join(' ');
+      const backendResponse = await fetch(`${API_CONFIG.BASE_URL}/auth/apple`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identityToken: credential.identityToken, fullName }),
+      });
+      let data = {};
+      try {
+        data = await backendResponse.json();
+      } catch (error) {
+        data = {};
+      }
+      if (!backendResponse.ok) {
+        throw new Error(data?.message || data?.error || `Apple sign-in failed (${backendResponse.status})`);
+      }
+      login({ token: data.token, user: data.user });
+    } catch (error) {
+      // ERR_REQUEST_CANCELED just means the user dismissed the Apple sheet.
+      if (error?.code !== 'ERR_REQUEST_CANCELED') {
+        appAlert('Apple Sign-In Failed', error.message || 'Please try again.');
+      }
+    } finally {
+      setAppleLoading(false);
+    }
+  };
   const [showSignInPassword, setShowSignInPassword] = useState(false);
   const googleWebClientId =
     process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
@@ -269,6 +495,10 @@ const LoginScreen = () => {
         </TouchableOpacity>
       </View>
 
+      <TouchableOpacity style={styles.forgotLink} onPress={openForgot}>
+        <Text style={styles.forgotLinkText}>Forgot password?</Text>
+      </TouchableOpacity>
+
       <TouchableOpacity
         style={[styles.primaryButton, loading && styles.buttonDisabled]}
         onPress={handleLogin}
@@ -397,6 +627,8 @@ const LoginScreen = () => {
         </View>
 
         <View style={styles.card}>
+          {forgotStep ? renderForgotForm() : (
+            <>
           <Text style={styles.cardTitle}>
             {mode === 'signin' ? 'Welcome ' : 'Join '}
             <Text style={styles.cardTitleAccent}>{mode === 'signin' ? 'Back' : 'Us'}</Text>
@@ -426,6 +658,8 @@ const LoginScreen = () => {
 
           {mode === 'signin' ? renderSignInForm() : renderSignUpForm()}
 
+          {SOCIAL_LOGIN_ENABLED && (
+            <>
           <View style={styles.dividerRow}>
             <View style={styles.divider} />
             <Text style={styles.dividerText}>or</Text>
@@ -447,6 +681,25 @@ const LoginScreen = () => {
             )}
           </TouchableOpacity>
 
+          {appleAvailable && (
+            <View style={styles.appleButtonWrap}>
+              {appleLoading ? (
+                <ActivityIndicator color={Colors.text} />
+              ) : (
+                <AppleAuthentication.AppleAuthenticationButton
+                  buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+                  buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                  cornerRadius={12}
+                  style={styles.appleButton}
+                  onPress={handleAppleSignIn}
+                />
+              )}
+            </View>
+          )}
+
+            </>
+          )}
+
           <TouchableOpacity
             style={styles.switchPrompt}
             onPress={() => setMode(mode === 'signin' ? 'signup' : 'signin')}
@@ -456,7 +709,16 @@ const LoginScreen = () => {
               <Text style={styles.switchPromptLink}>{mode === 'signin' ? 'Sign Up' : 'Sign In'}</Text>
             </Text>
           </TouchableOpacity>
+            </>
+          )}
         </View>
+
+        <Text style={styles.legalNote}>
+          By continuing you agree to our{' '}
+          <Text style={styles.legalLink} onPress={() => navigation.navigate('Terms')}>Terms of Service</Text>
+          {' '}and{' '}
+          <Text style={styles.legalLink} onPress={() => navigation.navigate('PrivacyPolicy')}>Privacy Policy</Text>.
+        </Text>
 
         <Text style={styles.footerTag}>TRAVEL  •  DISCOVER  •  BELONG</Text>
       </ScrollView>
@@ -606,10 +868,16 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     backgroundColor: '#FFFFFF',
   },
+  appleButtonWrap: { marginTop: 12, alignItems: 'stretch' },
+  appleButton: { height: 48, width: '100%' },
   googleG: { fontSize: 16, fontWeight: '800', color: '#4285F4', marginRight: 10 },
   googleButtonText: { fontSize: 14, fontWeight: '700', color: Colors.text },
 
+  forgotLink: { alignSelf: 'flex-end', marginTop: -4, marginBottom: 14 },
+  forgotLinkText: { fontSize: 13, fontWeight: '700', color: Colors.primary },
   switchPrompt: { marginTop: 18, alignItems: 'center' },
+  legalNote: { fontSize: 12, color: Colors.textMuted, textAlign: 'center', marginTop: 18, paddingHorizontal: 24, lineHeight: 18 },
+  legalLink: { color: Colors.primary, fontWeight: '700' },
   switchPromptText: { fontSize: 13, color: Colors.textLight },
   switchPromptLink: { color: Colors.primary, fontWeight: '800' },
 

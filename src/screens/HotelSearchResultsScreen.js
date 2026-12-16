@@ -52,6 +52,39 @@ const formatDisplayDate = (value) => {
 // not the hotel's full range of rates.
 const getTopOption = (item) => (item.options || []).find((option) => option.inventory?.available !== false);
 
+// "Popular Filters" - quick combinations, all derived from fields the search
+// response already carries (star rating, meal basis, refundable flag).
+const POPULAR_FILTERS = [
+  { key: 'FREE_CANCEL', label: 'Free Cancellation' },
+  { key: 'BREAKFAST', label: 'Breakfast Included' },
+  { key: 'FREE_CANCEL_BREAKFAST', label: 'Free Cancellation + Breakfast' },
+  { key: 'STAR_4_5', label: '4 & 5 Star' },
+  { key: 'STAR5_FREE_CANCEL', label: '5 Star + Free Cancellation' },
+  { key: 'STAR5_BREAKFAST', label: '5 Star + Breakfast' },
+];
+const matchesPopularFilter = (item, key) => {
+  const option = getTopOption(item);
+  const stars = Math.round(parseFloat(item.starRating));
+  const refundable = !!option?.cancellation?.isRefundable;
+  const breakfast = /breakfast/i.test(option?.mealBasis || '');
+  switch (key) {
+    case 'FREE_CANCEL': return refundable;
+    case 'BREAKFAST': return breakfast;
+    case 'FREE_CANCEL_BREAKFAST': return refundable && breakfast;
+    case 'STAR_4_5': return stars >= 4;
+    case 'STAR5_FREE_CANCEL': return stars === 5 && refundable;
+    case 'STAR5_BREAKFAST': return stars === 5 && breakfast;
+    default: return true;
+  }
+};
+const FILTER_SECTIONS = [
+  { key: 'popular', label: 'Popular Filters' },
+  { key: 'stars', label: 'Star Category' },
+  { key: 'meal', label: 'Meal Basis' },
+  { key: 'price', label: 'Price Range' },
+  { key: 'property', label: 'Property Type' },
+];
+
 // This screen owns everything that happens AFTER a search - filters, view
 // mode, pagination - so the search form (HotelsScreen) doesn't need to
 // scroll past a results list every time. HotelsScreen navigates here with
@@ -182,6 +215,8 @@ const HotelSearchResultsScreen = ({ route, navigation }) => {
   const [selectedPriceBucketKeys, setSelectedPriceBucketKeys] = useState(() => new Set());
   const [gstApplicableOnly, setGstApplicableOnly] = useState(false);
   const [selectedPropertyTypes, setSelectedPropertyTypes] = useState(() => new Set());
+  const [selectedPopular, setSelectedPopular] = useState(() => new Set());
+  const [activeFilterSection, setActiveFilterSection] = useState('popular');
   const [viewMode, setViewMode] = useState('list');
   const [visibleCount, setVisibleCount] = useState(RESULTS_PAGE_SIZE);
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -193,6 +228,7 @@ const HotelSearchResultsScreen = ({ route, navigation }) => {
     setSelectedPriceBucketKeys(new Set());
     setGstApplicableOnly(false);
     setSelectedPropertyTypes(new Set());
+    setSelectedPopular(new Set());
   };
 
   const toggleSetValue = (setter, value) => {
@@ -257,6 +293,14 @@ const HotelSearchResultsScreen = ({ route, navigation }) => {
       .sort((a, b) => b.count - a.count);
   }, [hotels]);
 
+  const popularCounts = useMemo(() => {
+    const counts = {};
+    POPULAR_FILTERS.forEach(({ key }) => {
+      counts[key] = hotels.filter((item) => matchesPopularFilter(item, key)).length;
+    });
+    return counts;
+  }, [hotels]);
+
   const gstApplicableCount = useMemo(
     () =>
       hotels.filter((item) => {
@@ -301,6 +345,7 @@ const HotelSearchResultsScreen = ({ route, navigation }) => {
     selectedMealBasis.size +
     selectedPriceBucketKeys.size +
     selectedPropertyTypes.size +
+    selectedPopular.size +
     (gstApplicableOnly ? 1 : 0);
 
   const filteredHotels = useMemo(() => {
@@ -334,9 +379,13 @@ const HotelSearchResultsScreen = ({ route, navigation }) => {
         if (!item.propertyType || !selectedPropertyTypes.has(item.propertyType)) return false;
       }
 
+      for (const key of selectedPopular) {
+        if (!matchesPopularFilter(item, key)) return false;
+      }
+
       return true;
     });
-  }, [hotels, selectedStars, selectedMealBasis, selectedPriceBucketKeys, gstApplicableOnly, selectedPropertyTypes, priceBuckets]);
+  }, [hotels, selectedPopular, selectedStars, selectedMealBasis, selectedPriceBucketKeys, gstApplicableOnly, selectedPropertyTypes, priceBuckets]);
 
   const mappableHotels = useMemo(
     () => filteredHotels.filter((item) => Number.isFinite(item.latitude) && Number.isFinite(item.longitude)),
@@ -488,11 +537,33 @@ const HotelSearchResultsScreen = ({ route, navigation }) => {
   }
 
   // The same filter controls serve the phone's modal and the desktop sidebar.
-  const renderFilterControls = () => (
+  // `only` limits it to one section (the phone modal shows one pane at a time);
+  // omitted, every section renders stacked (desktop sidebar).
+  const renderFilterControls = (only) => (
     <>
-              {starRatingOptions.length > 0 && (
+      {(!only || only === 'popular') && (
+        <>
+          {!only && <Text style={styles.filterSectionTitle}>Popular Filters</Text>}
+          <View style={styles.filterOptionsList}>
+            {POPULAR_FILTERS.filter(({ key }) => popularCounts[key] > 0 || selectedPopular.has(key)).map(({ key, label }) => {
+              const active = selectedPopular.has(key);
+              return (
+                <TouchableOpacity key={key} style={styles.filterOptionRow} onPress={() => toggleSetValue(setSelectedPopular, key)}>
+                  <View style={[styles.checkbox, active && styles.checkboxActive]}>
+                    {active && <Ionicons name="checkmark" size={13} color={Colors.secondary} />}
+                  </View>
+                  <Text style={styles.filterOptionLabel}>{label}</Text>
+                  <Text style={styles.filterOptionCount}>({popularCounts[key]})</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </>
+      )}
+
+              {(!only || only === 'stars') && starRatingOptions.length > 0 && (
                 <>
-                  <Text style={styles.filterSectionTitle}>Star Rating</Text>
+                  {!only && <Text style={styles.filterSectionTitle}>Star Rating</Text>}
                   <View style={styles.filterOptionsList}>
                     {starRatingOptions.map(({ value, count }) => {
                       const active = selectedStars.has(value);
@@ -518,9 +589,9 @@ const HotelSearchResultsScreen = ({ route, navigation }) => {
                 </>
               )}
 
-              {mealBasisOptions.length > 0 && (
+              {(!only || only === 'meal') && mealBasisOptions.length > 0 && (
                 <>
-                  <Text style={styles.filterSectionTitle}>Meal Basis</Text>
+                  {!only && <Text style={styles.filterSectionTitle}>Meal Basis</Text>}
                   <View style={styles.filterOptionsList}>
                     {mealBasisOptions.map(({ value, count }) => {
                       const active = selectedMealBasis.has(value);
@@ -542,9 +613,9 @@ const HotelSearchResultsScreen = ({ route, navigation }) => {
                 </>
               )}
 
-              {priceBuckets.length > 0 && (
+              {(!only || only === 'price') && priceBuckets.length > 0 && (
                 <>
-                  <Text style={styles.filterSectionTitle}>Price Range</Text>
+                  {!only && <Text style={styles.filterSectionTitle}>Price Range</Text>}
                   <View style={styles.filterOptionsList}>
                     {priceBuckets.map((bucket) => {
                       const active = selectedPriceBucketKeys.has(bucket.key);
@@ -566,9 +637,9 @@ const HotelSearchResultsScreen = ({ route, navigation }) => {
                 </>
               )}
 
-              {gstApplicableCount > 0 && (
+              {(!only || only === 'property') && gstApplicableCount > 0 && (
                 <>
-                  <Text style={styles.filterSectionTitle}>GST Applicable</Text>
+                  {!only && <Text style={styles.filterSectionTitle}>GST Applicable</Text>}
                   <View style={styles.filterOptionsList}>
                     <TouchableOpacity style={styles.filterOptionRow} onPress={() => setGstApplicableOnly((v) => !v)}>
                       <View style={[styles.checkbox, gstApplicableOnly && styles.checkboxActive]}>
@@ -581,9 +652,9 @@ const HotelSearchResultsScreen = ({ route, navigation }) => {
                 </>
               )}
 
-              {propertyTypeOptions.length > 0 && (
+              {(!only || only === 'property') && propertyTypeOptions.length > 0 && (
                 <>
-                  <Text style={styles.filterSectionTitle}>Property Type</Text>
+                  {!only && <Text style={styles.filterSectionTitle}>Property Type</Text>}
                   <View style={styles.filterOptionsList}>
                     {propertyTypeOptions.map(({ value, count }) => {
                       const active = selectedPropertyTypes.has(value);
@@ -778,9 +849,25 @@ const HotelSearchResultsScreen = ({ route, navigation }) => {
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={styles.filtersScroll} showsVerticalScrollIndicator={false}>
-              {renderFilterControls()}
-            </ScrollView>
+            <View style={styles.filtersTwoPane}>
+              <ScrollView style={styles.filtersNav} showsVerticalScrollIndicator={false}>
+                {FILTER_SECTIONS.map(({ key, label }) => {
+                  const active = activeFilterSection === key;
+                  return (
+                    <TouchableOpacity
+                      key={key}
+                      style={[styles.filtersNavItem, active && styles.filtersNavItemActive]}
+                      onPress={() => setActiveFilterSection(key)}
+                    >
+                      <Text style={[styles.filtersNavText, active && styles.filtersNavTextActive]}>{label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+              <ScrollView style={styles.filtersPane} showsVerticalScrollIndicator={false}>
+                {renderFilterControls(activeFilterSection)}
+              </ScrollView>
+            </View>
 
             <View style={styles.filtersFooter}>
               <TouchableOpacity style={styles.filtersCloseButton} onPress={() => setFiltersModalVisible(false)}>
@@ -1144,6 +1231,30 @@ const styles = StyleSheet.create({
   filtersScroll: {
     maxHeight: '100%',
   },
+  filtersTwoPane: {
+    flexDirection: 'row',
+    height: 380,
+    marginTop: 8,
+  },
+  filtersNav: {
+    width: 118,
+    flexGrow: 0,
+    backgroundColor: Colors.background,
+    borderRadius: 10,
+  },
+  filtersNavItem: {
+    paddingVertical: 16,
+    paddingHorizontal: 10,
+    borderLeftWidth: 3,
+    borderLeftColor: 'transparent',
+  },
+  filtersNavItemActive: {
+    borderLeftColor: Colors.primary,
+    backgroundColor: Colors.card,
+  },
+  filtersNavText: { fontSize: 13, fontWeight: '600', color: Colors.text },
+  filtersNavTextActive: { color: Colors.primary, fontWeight: '800' },
+  filtersPane: { flex: 1, paddingLeft: 14 },
   filterSectionTitle: {
     fontSize: 13,
     fontWeight: '800',

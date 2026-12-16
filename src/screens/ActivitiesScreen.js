@@ -37,6 +37,15 @@ const formatDisplayDate = (isoDate) => {
   return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 };
 
+// A single-day search has from === to (see minNights={0} on the
+// DatePickerModal below) - showing "10 Oct - 10 Oct" in that case reads like
+// a mistake, so collapse it to just the one date.
+const formatDateRangeLabel = (fromDate, toDate) => {
+  if (!fromDate || !toDate) return '';
+  if (fromDate === toDate) return formatDisplayDate(fromDate);
+  return `${formatDisplayDate(fromDate)} - ${formatDisplayDate(toDate)}`;
+};
+
 // Best-effort extraction - the exact response envelope hasn't been verified
 // live yet (no secret configured), so this defensively checks a couple of
 // likely shapes/field names rather than assuming one exact structure.
@@ -295,7 +304,7 @@ const ActivitiesScreen = ({ navigation }) => {
         icon="calendar-outline"
         flex={1.5}
         minWidth={220}
-        value={fromDate && toDate ? `${formatDisplayDate(fromDate)} - ${formatDisplayDate(toDate)}` : ''}
+        value={formatDateRangeLabel(fromDate, toDate)}
         placeholder="Select dates"
         onPress={() => setDatePickerVisible(true)}
       />
@@ -352,7 +361,7 @@ const ActivitiesScreen = ({ navigation }) => {
         <TouchableOpacity style={styles.inputWithIcon} onPress={() => setDatePickerVisible(true)}>
           <Ionicons name="calendar-outline" size={17} color={Colors.primary} />
           <Text style={[styles.inputIconText, fromDate ? styles.pickerText : styles.pickerPlaceholder]}>
-            {fromDate && toDate ? `${formatDisplayDate(fromDate)} - ${formatDisplayDate(toDate)}` : 'Select dates'}
+            {fromDate && toDate ? formatDateRangeLabel(fromDate, toDate) : 'Select dates'}
           </Text>
           <Ionicons name="chevron-forward" size={15} color={Colors.textMuted} />
         </TouchableOpacity>
@@ -501,6 +510,10 @@ const ActivitiesScreen = ({ navigation }) => {
         visible={datePickerVisible}
         rangeMode
         minDate={new Date()}
+        // Most activities are single-day - unlike a hotel stay, there's no
+        // "night" that has to separate from/to, so let the end date match
+        // the start (tap the same day twice) instead of forcing a range.
+        minNights={0}
         onSelectRange={handleDateRangeSelected}
         onClose={() => setDatePickerVisible(false)}
       />

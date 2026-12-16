@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -70,6 +70,27 @@ const ActivityResultsScreen = ({ route, navigation }) => {
   // synchronously, so it actually blocks re-entry within the same tick,
   // which state alone can't do.
   const fetchingRef = useRef(false);
+
+  // React Navigation reuses this SAME mounted component instance across
+  // visits (revisiting via back/forward, or a fresh search navigating here
+  // again) rather than remounting it - so the useState(initialResults) etc.
+  // above only ever run once, on the very first mount. Without this, a
+  // second visit with different route.params left `activities`/`totalItems`
+  // frozen at the FIRST search's values while `destinationCode` (read fresh
+  // from route.params every render, not stateful) had already moved on to
+  // the new one - loadMore would then fetch pages for the NEW destination
+  // and append them onto the OLD stale list, which is what actually
+  // produced the mismatched/growing results reported live, not just the
+  // onEndReached race fixed separately below. route.key changes on every
+  // distinct navigation to this screen, so it's the right thing to reset on.
+  useEffect(() => {
+    setActivities(initialResults);
+    setPage(2);
+    setTotalItems(initialTotalItems);
+    fetchingRef.current = false;
+    setLoadingMore(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route.key]);
 
   const activityColumns = isDesktop ? Math.min(columns, 3) : 1;
 

@@ -166,14 +166,16 @@ const DatePickerModal = ({
       <Pressable style={styles.overlay} onPress={onClose}>
         <Pressable style={styles.modal} onPress={() => {}}>
           <View style={styles.header}>
-            <View>
+            <View style={styles.headerText}>
               <Text style={styles.eyebrow}>
                 {view === 'years'
                   ? 'Choose year'
                   : view === 'months'
                   ? 'Choose month'
                   : rangeMode && pendingStart
-                  ? 'Now pick the end date'
+                  ? minNights === 0
+                    ? 'Tap the same day again for one day, or pick a later end date'
+                    : 'Now pick the end date'
                   : 'Choose date'}
               </Text>
               <Text style={styles.title}>{title}</Text>
@@ -340,6 +342,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 18,
+  },
+  headerText: {
+    flex: 1,
+    marginRight: 12,
   },
   eyebrow: {
     fontSize: 11,

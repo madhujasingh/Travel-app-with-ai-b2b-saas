@@ -13,6 +13,8 @@ const linking = {
       // instead of the screen it named.
       Splash: 'welcome',
       Login: 'login',
+      PrivacyPolicy: 'privacy',
+      Terms: 'terms',
       CustomerTabs: {
         path: '',
         screens: {
@@ -76,7 +78,17 @@ const linking = {
           preferredAirlines: String,
         },
       },
-      FlightBooking: 'flights/book',
+      // The fare review is a large object; leave it out of the URL (it would
+      // serialise to "[object Object]") - FlightBookingScreen restores it from
+      // sessionStorage on refresh instead.
+      FlightBooking: {
+        path: 'flights/book',
+        stringify: {
+          flights: () => undefined,
+          reviewResponse: () => undefined,
+          passengerCounts: () => undefined,
+        },
+      },
       FlightReissue: 'flights/reissue',
       MyFlightBookings: 'my-bookings/flights',
 

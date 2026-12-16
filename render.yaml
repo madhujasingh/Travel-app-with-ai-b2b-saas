@@ -41,6 +41,8 @@ services:
         sync: false
       - key: MAIL_PASSWORD
         sync: false
+      - key: MAIL_FROM
+        sync: false
 
   - name: itinera-ai
     type: pserv

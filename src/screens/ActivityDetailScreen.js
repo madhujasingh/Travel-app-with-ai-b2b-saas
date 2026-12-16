@@ -57,6 +57,25 @@ const REDEEM_TYPE_FALLBACK = {
   VOUCHERLESS: 'A printed or electronic voucher is accepted.',
 };
 
+// Most modalities are a plain 1-day activity, where calling out the
+// duration would just be noise. A handful of real products (Berlin
+// WelcomeCard, Orlando's I-Ride Trolley pass - both confirmed live in
+// HotelBeds' own certification destinations) are validity-length passes
+// sold as several modalities of the same activity, 2/3/4/5/6 days apart -
+// with nothing distinguishing them today besides price, so surfacing the
+// real duration here is the only way a customer can tell them apart.
+const formatModalityDuration = (duration) => {
+  if (!duration || duration.value == null) return null;
+  const value = duration.value;
+  if (duration.metric === 'DAYS') {
+    return value === 1 ? null : `Valid for ${value} days`;
+  }
+  if (duration.metric === 'HOURS') {
+    return `${value} hour${value === 1 ? '' : 's'}`;
+  }
+  return null;
+};
+
 const getHeroImage = (content) => {
   const images = content?.media?.images;
   if (!Array.isArray(images) || images.length === 0) return null;
@@ -273,6 +292,12 @@ const ActivityDetailScreen = ({ route, navigation }) => {
           {(activity?.modalities || []).map((modality) => (
             <View key={modality.code} style={styles.modalityCard}>
               <Text style={styles.modalityName}>{modality.name}</Text>
+              {!!formatModalityDuration(modality.duration) && (
+                <View style={styles.durationBadge}>
+                  <Ionicons name="time-outline" size={12} color={Colors.primaryDark} />
+                  <Text style={styles.durationBadgeText}>{formatModalityDuration(modality.duration)}</Text>
+                </View>
+              )}
               {modality.minChildrenAge != null && modality.maxChildrenAge != null && (
                 <Text style={styles.childAgeNote}>
                   Child pricing applies ages {modality.minChildrenAge}-{modality.maxChildrenAge}; older children are priced as adults
@@ -301,6 +326,8 @@ const ActivityDetailScreen = ({ route, navigation }) => {
                             ...detail,
                             questions: modality.questions,
                             freeCancellation: rate.freeCancellation,
+                            modalityName: modality.name,
+                            duration: modality.duration,
                           })
                         }
                       >
@@ -343,6 +370,14 @@ const ActivityDetailScreen = ({ route, navigation }) => {
 
       {selectedRate && (
         <View style={styles.footer}>
+          {!!formatModalityDuration(selectedRate.duration) && (
+            <View style={styles.footerDurationRow}>
+              <Ionicons name="time-outline" size={13} color={Colors.primaryDark} />
+              <Text style={styles.footerDurationText}>
+                {selectedRate.modalityName} - {formatModalityDuration(selectedRate.duration)}
+              </Text>
+            </View>
+          )}
           {breakdown && (
             <View style={styles.breakdownBox}>
               {breakdown.lines.map((line, index) => (
@@ -599,6 +634,38 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.text,
     marginBottom: 8,
+  },
+  durationBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: Colors.primarySoft,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginTop: -4,
+    marginBottom: 8,
+    gap: 4,
+    maxWidth: '100%',
+  },
+  durationBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.primaryDark,
+    flexShrink: 1,
+  },
+  footerDurationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+    gap: 5,
+  },
+  footerDurationText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.primaryDark,
+    flex: 1,
+    flexShrink: 1,
   },
   childAgeNote: {
     fontSize: 11,

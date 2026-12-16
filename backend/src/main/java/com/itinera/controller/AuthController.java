@@ -15,6 +15,19 @@ import org.springframework.web.bind.annotation.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Jwts;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigInteger;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.spec.RSAPublicKeySpec;
+import java.util.Base64;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
@@ -47,6 +60,12 @@ public class AuthController {
 
     @Value("${auth.authorized-admin-emails:admin@itinera.com}")
     private String authorizedAdminEmails;
+
+    @Autowired
+    private com.itinera.service.PasswordResetService passwordResetService;
+
+    @Value("${apple.client-id:com.madhujasingh.travelapp2}")
+    private String appleClientId;
 
     @Value("${google.web-client-id:}")
     private String googleWebClientId;
@@ -281,6 +300,174 @@ public class AuthController {
         }
     }
 
+    // Sign in with Apple. The app sends the identity token Apple signed for the
+    // user; we verify the signature against Apple's published keys, the issuer
+    // and that it was issued for this app, then find-or-create the account the
+    // same way the Google flow does. Apple only supplies the user's name on the
+    // very first sign-in, so the app forwards it alongside the token.
+    @PostMapping("/apple")
+    public ResponseEntity<?> appleAuth(@RequestBody AppleAuthRequest request) {
+        try {
+            if (request == null || request.getIdentityToken() == null || request.getIdentityToken().isBlank()) {
+                return ResponseEntity.badRequest().body(Map.of("error", "identityToken is required"));
+            }
+
+            Claims claims;
+            try {
+                claims = verifyAppleIdentityToken(request.getIdentityToken());
+            } catch (Exception e) {
+                log.warn("Apple identity token rejected: {}", e.getMessage());
+                return ResponseEntity.status(401).body(Map.of(
+                        "error", "Invalid Apple token",
+                        "message", "Could not validate Apple sign-in token"
+                ));
+            }
+
+            Object emailClaim = claims.get("email");
+            if (emailClaim == null || String.valueOf(emailClaim).isBlank()) {
+                return ResponseEntity.status(401).body(Map.of(
+                        "error", "Email unavailable",
+                        "message", "Apple did not share an email address. Please try again or use email sign-in."
+                ));
+            }
+            // Apple sends email_verified as either a boolean or the string "true".
+            if (!"true".equalsIgnoreCase(String.valueOf(claims.get("email_verified")))) {
+                return ResponseEntity.status(401).body(Map.of(
+                        "error", "Email not verified",
+                        "message", "Apple account email is not verified"
+                ));
+            }
+
+            String email = String.valueOf(emailClaim).trim().toLowerCase();
+            String requestedName = request.getFullName() == null ? "" : request.getFullName().trim();
+            String displayName = requestedName.isBlank() ? "Apple User" : requestedName;
+
+            User user = userRepository.findByEmail(email).orElseGet(() -> {
+                User newUser = new User();
+                newUser.setEmail(email);
+                newUser.setName(displayName);
+                newUser.setPhone("0000000000");
+                newUser.setRole(User.UserRole.CUSTOMER);
+                newUser.setPassword(UUID.randomUUID().toString() + UUID.randomUUID());
+                return userRepository.save(newUser);
+            });
+
+            if (user.getRole() == null) {
+                user.setRole(User.UserRole.CUSTOMER);
+            }
+            if (user.getName() == null || user.getName().isBlank()) {
+                user.setName(displayName);
+            }
+            if (user.getPhone() == null || user.getPhone().isBlank()) {
+                user.setPhone("0000000000");
+            }
+            user = userRepository.save(user);
+
+            String token = jwtUtil.generateToken(user.getId(), user.getEmail(), user.getRole().name());
+            return ResponseEntity.ok(buildAuthResponse(user, token));
+        } catch (Exception ex) {
+            log.error("Apple auth failed", ex);
+            return ResponseEntity.status(500).body(Map.of(
+                    "error", "Apple auth failed",
+                    "message", "Unexpected Apple sign-in error"
+            ));
+        }
+    }
+
+    private Claims verifyAppleIdentityToken(String identityToken) throws Exception {
+        String[] parts = identityToken.split("\\.");
+        if (parts.length != 3) {
+            throw new IllegalArgumentException("Malformed token");
+        }
+        ObjectMapper mapper = new ObjectMapper();
+        String kid = mapper.readTree(Base64.getUrlDecoder().decode(parts[0])).path("kid").asText();
+
+        HttpResponse<String> keysResponse = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create("https://appleid.apple.com/auth/keys")).GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        PublicKey publicKey = null;
+        for (JsonNode key : mapper.readTree(keysResponse.body()).path("keys")) {
+            if (kid.equals(key.path("kid").asText())) {
+                BigInteger modulus = new BigInteger(1, Base64.getUrlDecoder().decode(key.path("n").asText()));
+                BigInteger exponent = new BigInteger(1, Base64.getUrlDecoder().decode(key.path("e").asText()));
+                publicKey = KeyFactory.getInstance("RSA").generatePublic(new RSAPublicKeySpec(modulus, exponent));
+                break;
+            }
+        }
+        if (publicKey == null) {
+            throw new IllegalArgumentException("No matching Apple signing key");
+        }
+
+        // parseClaimsJws verifies the signature and expiry; issuer and audience
+        // are enforced so a token minted for a different app is refused.
+        return Jwts.parserBuilder()
+                .setSigningKey(publicKey)
+                .requireIssuer("https://appleid.apple.com")
+                .requireAudience(appleClientId)
+                .build()
+                .parseClaimsJws(identityToken)
+                .getBody();
+    }
+
+    public static class AppleAuthRequest {
+        private String identityToken;
+        private String fullName;
+
+        public String getIdentityToken() { return identityToken; }
+        public void setIdentityToken(String identityToken) { this.identityToken = identityToken; }
+        public String getFullName() { return fullName; }
+        public void setFullName(String fullName) { this.fullName = fullName; }
+    }
+
+    // Forgot password, step 1: email a 6-digit code. Always answers the same way
+    // so it can't be used to discover which emails have accounts.
+    @PostMapping("/forgot-password")
+    public ResponseEntity<?> forgotPassword(@RequestBody ForgotPasswordRequest request) {
+        passwordResetService.requestReset(request == null ? null : request.getEmail());
+        return ResponseEntity.ok(Map.of(
+                "message", "If an account exists for that email, we've sent a reset code. It expires in 15 minutes."
+        ));
+    }
+
+    // Step 2: the code plus the new password.
+    @PostMapping("/reset-password")
+    public ResponseEntity<?> resetPassword(@RequestBody ResetPasswordRequest request) {
+        if (request == null || request.getNewPassword() == null
+                || request.getNewPassword().length() < MIN_PASSWORD_LENGTH) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error", "Password too short",
+                    "message", "Password must be at least " + MIN_PASSWORD_LENGTH + " characters"
+            ));
+        }
+        boolean ok = passwordResetService.resetPassword(request.getEmail(), request.getCode(), request.getNewPassword());
+        if (!ok) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error", "Invalid or expired code",
+                    "message", "That code is incorrect or has expired. Request a new one and try again."
+            ));
+        }
+        return ResponseEntity.ok(Map.of("message", "Your password has been reset. You can now sign in."));
+    }
+
+    public static class ForgotPasswordRequest {
+        private String email;
+        public String getEmail() { return email; }
+        public void setEmail(String email) { this.email = email; }
+    }
+
+    public static class ResetPasswordRequest {
+        private String email;
+        private String code;
+        private String newPassword;
+        public String getEmail() { return email; }
+        public void setEmail(String email) { this.email = email; }
+        public String getCode() { return code; }
+        public void setCode(String code) { this.code = code; }
+        public String getNewPassword() { return newPassword; }
+        public void setNewPassword(String newPassword) { this.newPassword = newPassword; }
+    }
+
     @PutMapping("/change-password")
     public ResponseEntity<?> changePassword(
             @RequestAttribute(name = "userId", required = false) Long userId,
@@ -313,6 +500,42 @@ public class AuthController {
         userRepository.save(user);
 
         return ResponseEntity.ok(Map.of("message", "Password updated successfully"));
+    }
+
+    // Required by the App Store (5.1.1(v)) and Google Play: users must be able
+    // to delete their account from inside the app. Booking rows are financial
+    // records that must be retained, so rather than hard-deleting the user we
+    // strip every piece of personal data and make the login unusable.
+    @DeleteMapping("/account")
+    public ResponseEntity<?> deleteAccount(
+            @RequestAttribute(name = "userId", required = false) Long userId
+    ) {
+        if (userId == null) {
+            return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
+        }
+
+        Optional<User> userOpt = userRepository.findById(userId);
+        if (userOpt.isEmpty()) {
+            return ResponseEntity.status(404).body(Map.of("error", "User not found"));
+        }
+
+        User user = userOpt.get();
+        if (user.getRole() != User.UserRole.CUSTOMER) {
+            return ResponseEntity.status(403).body(Map.of(
+                    "error", "Not allowed",
+                    "message", "Staff accounts can't be deleted here. Please contact support."
+            ));
+        }
+
+        user.setName("Deleted User");
+        user.setEmail("deleted-" + user.getId() + "@deleted.invalid");
+        user.setPhone("0000000000");
+        // Random password nobody knows, so the account can never be logged into again.
+        user.setPassword(UUID.randomUUID().toString() + UUID.randomUUID());
+        userRepository.save(user);
+
+        log.info("Account {} deleted (anonymised) at the user's request", userId);
+        return ResponseEntity.ok(Map.of("message", "Your account has been deleted."));
     }
 
     @GetMapping("/me")

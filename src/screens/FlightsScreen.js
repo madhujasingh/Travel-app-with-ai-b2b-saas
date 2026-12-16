@@ -261,9 +261,11 @@ const formatTime = (isoDateTime) => {
     return '--';
   }
 
-  return date.toLocaleTimeString([], {
+  // 24-hour clock (13:00, not 1:00 PM) like airline tickets and other travel apps.
+  return date.toLocaleTimeString('en-GB', {
     hour: '2-digit',
     minute: '2-digit',
+    hourCycle: 'h23',
   });
 };
 
@@ -2447,7 +2449,10 @@ const FlightsScreen = ({ navigation, route }) => {
       setShowFilters(true);
       return;
     }
-    navigation.goBack();
+    // After a browser refresh there is no history to go back to, and goBack()
+    // silently does nothing - fall back to Home.
+    if (navigation.canGoBack()) navigation.goBack();
+    else navigation.navigate('CustomerTabs');
   };
   // Only split into dual columns once the form is actually collapsed - the
   // header (summary bar + sort/stop pills) is then guaranteed small, so the
@@ -3039,6 +3044,42 @@ const FlightsScreen = ({ navigation, route }) => {
     );
   };
 
+  // Suggestion list for one route field, rendered directly under that field
+  // (not under the whole From/To grid) so "From" suggestions open beneath From.
+  const renderAirportSuggestions = (index, route, field) => {
+    if (airportSuggestFor?.routeIndex !== index || airportSuggestFor.field !== field) return null;
+    const otherField = field === 'from' ? 'to' : 'from';
+    const otherCode = resolveAirportCode(route[otherField] || '');
+    const suggestions = getAirportSuggestions(route[field]).filter(
+      (option) => option.code !== otherCode
+    );
+    if (!suggestions.length) return null;
+    return (
+      <View style={styles.airportSuggestBox}>
+        {suggestions.map((option) => (
+          <TouchableOpacity
+            key={option.code}
+            style={styles.airportSuggestRow}
+            onPress={() => chooseAirportSuggestion(index, field, option)}
+          >
+            <Text style={styles.airportSuggestCode}>{option.code}</Text>
+            <View style={styles.suggestTextBlock}>
+              <View style={styles.suggestTopLine}>
+                <Text style={styles.airportSuggestCity} numberOfLines={1}>{option.city}</Text>
+                {!!option.country && (
+                  <Text style={styles.suggestCountry} numberOfLines={1}>{option.country}</Text>
+                )}
+              </View>
+              {!!option.name && (
+                <Text style={styles.suggestAirportName} numberOfLines={1}>{option.name}</Text>
+              )}
+            </View>
+          </TouchableOpacity>
+        ))}
+      </View>
+    );
+  };
+
   const renderWebAirportField = (label, index, field, icon) => {
     const route = routes[index] || {};
     const isSuggesting =
@@ -3262,8 +3303,8 @@ const FlightsScreen = ({ navigation, route }) => {
             <Ionicons name="airplane" size={18} color={Colors.secondary} />
           </View>
           <View style={styles.summaryBarText}>
-            <Text style={styles.summaryBarRoute} numberOfLines={1}>{searchSummary.routeLabel}</Text>
-            <Text style={styles.summaryBarMeta} numberOfLines={1}>
+            <Text style={styles.summaryBarRoute} numberOfLines={2}>{searchSummary.routeLabel}</Text>
+            <Text style={styles.summaryBarMeta} numberOfLines={2}>
               {searchSummary.dateLabel} • {searchSummary.paxCount} traveller{searchSummary.paxCount === 1 ? '' : 's'} • {cabinClass.replace(/_/g, ' ')}
             </Text>
           </View>
@@ -3326,6 +3367,7 @@ const FlightsScreen = ({ navigation, route }) => {
                     />
                   </View>
                 </View>
+                {renderAirportSuggestions(index, route, 'from')}
 
                 <View style={[styles.inputContainer, styles.routeFieldStacked]}>
                   <Text style={styles.inputLabel}>To</Text>
@@ -3344,44 +3386,15 @@ const FlightsScreen = ({ navigation, route }) => {
                     />
                   </View>
                 </View>
+                {renderAirportSuggestions(index, route, 'to')}
 
-                <TouchableOpacity style={styles.swapButtonFloating} onPress={() => swapRouteCities(index)}>
-                  <Ionicons name="swap-vertical" size={18} color={Colors.secondary} />
-                </TouchableOpacity>
+                {airportSuggestFor?.routeIndex === index ? null : (
+                  <TouchableOpacity style={styles.swapButtonFloating} onPress={() => swapRouteCities(index)}>
+                    <Ionicons name="swap-vertical" size={18} color={Colors.secondary} />
+                  </TouchableOpacity>
+                )}
               </View>
 
-              {airportSuggestFor?.routeIndex === index ? (() => {
-                const otherField = airportSuggestFor.field === 'from' ? 'to' : 'from';
-                const otherCode = resolveAirportCode(route[otherField] || '');
-                const suggestions = getAirportSuggestions(route[airportSuggestFor.field]).filter(
-                  (option) => option.code !== otherCode
-                );
-                if (!suggestions.length) return null;
-                return (
-                  <View style={styles.airportSuggestBox}>
-                    {suggestions.map((option) => (
-                      <TouchableOpacity
-                        key={option.code}
-                        style={styles.airportSuggestRow}
-                        onPress={() => chooseAirportSuggestion(index, airportSuggestFor.field, option)}
-                      >
-                        <Text style={styles.airportSuggestCode}>{option.code}</Text>
-                        <View style={styles.suggestTextBlock}>
-                          <View style={styles.suggestTopLine}>
-                            <Text style={styles.airportSuggestCity} numberOfLines={1}>{option.city}</Text>
-                            {!!option.country && (
-                              <Text style={styles.suggestCountry} numberOfLines={1}>{option.country}</Text>
-                            )}
-                          </View>
-                          {!!option.name && (
-                            <Text style={styles.suggestAirportName} numberOfLines={1}>{option.name}</Text>
-                          )}
-                        </View>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                );
-              })() : null}
 
               {tripType !== 'RETURN' ? (
                 <View style={styles.inputContainer}>
@@ -3717,29 +3730,20 @@ const FlightsScreen = ({ navigation, route }) => {
         )
       ) : (
         <>
-      <ImageBackground
-        source={require('../../assets/flights/hero-sunset.jpg')}
-        style={styles.heroHeader}
-        imageStyle={styles.heroHeaderImage}
-      >
-        <View style={styles.heroOverlay} />
-
-        <View style={styles.heroTopRow}>
-          <TouchableOpacity style={styles.heroCircleButton} onPress={handleHeaderBack}>
-            <Ionicons name="chevron-back" size={22} color={Colors.accentBlueDark} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.heroCircleButton}
-            onPress={() =>
-              requireAuth(() => navigation.navigate('MyFlightBookings'), 'Sign in to see your bookings.')
-            }
-          >
-            <Ionicons name="briefcase-outline" size={19} color={Colors.accentBlueDark} />
-          </TouchableOpacity>
-        </View>
-
+      <View style={styles.heroHeader}>
+        <TouchableOpacity style={styles.heroCircleButton} onPress={handleHeaderBack}>
+          <Ionicons name="chevron-back" size={22} color={Colors.accentBlueDark} />
+        </TouchableOpacity>
         <Text style={styles.heroTitle}>Flights</Text>
-      </ImageBackground>
+        <TouchableOpacity
+          style={styles.heroCircleButton}
+          onPress={() =>
+            requireAuth(() => navigation.navigate('MyFlightBookings'), 'Sign in to see your bookings.')
+          }
+        >
+          <Ionicons name="briefcase-outline" size={19} color={Colors.accentBlueDark} />
+        </TouchableOpacity>
+      </View>
 
           {isReturnDualView ? (
             <>
@@ -4366,10 +4370,13 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
   heroHeader: {
-    paddingTop: 14,
-    paddingHorizontal: 20,
-    paddingBottom: 46,
-    overflow: 'hidden',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    backgroundColor: Colors.primary,
   },
   heroHeaderImage: {
     resizeMode: 'cover',
@@ -4399,14 +4406,10 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   heroTitle: {
-    fontSize: 30,
+    fontSize: 19,
     fontWeight: '800',
     color: Colors.secondary,
-    marginTop: 18,
     letterSpacing: 0.2,
-    textShadowColor: 'rgba(0,0,0,0.25)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 4,
   },
   // --- Desktop results layout ----------------------------------------------
   webBar: {
@@ -5471,7 +5474,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   summaryBarRoute: {
-    fontSize: 17,
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: '800',
     color: Colors.accentBlueDark,
   },
@@ -5666,7 +5670,7 @@ const styles = StyleSheet.create({
   seatHintText: {
     fontSize: 12,
     color: Colors.textMuted,
-    marginTop: -4,
+    marginTop: 12,
     marginBottom: 8,
   },
   fareRuleLoader: {

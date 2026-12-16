@@ -20,6 +20,7 @@ import CustomizationScreen from './src/screens/CustomizationScreen';
 import CartScreen from './src/screens/CartScreen';
 import CheckoutScreen from './src/screens/CheckoutScreen';
 import PaymentStatusScreen from './src/screens/PaymentStatusScreen';
+import { PrivacyPolicyScreen, TermsScreen } from './src/screens/LegalScreen';
 import TalkToAgentScreen from './src/screens/TalkToAgentScreen';
 import PromotionsScreen from './src/screens/PromotionsScreen';
 import HotelsScreen from './src/screens/HotelsScreen';
@@ -128,17 +129,18 @@ function CustomerTabs() {
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: '700',
+          lineHeight: 14,
           marginTop: 2,
-          marginBottom: 2,
+          marginBottom: 0,
         },
         // The floating pill styling only applies to the phone bar; the desktop
         // header lays itself out and must not be given a fixed height or margins.
         tabBarStyle: isDesktop ? undefined : {
           backgroundColor: Colors.secondary,
           borderTopWidth: 0,
-          height: 70,
-          paddingBottom: 10,
-          paddingTop: 8,
+          height: 76,
+          paddingBottom: 12,
+          paddingTop: 10,
           marginHorizontal: 12,
           marginBottom: 10,
           borderRadius: 22,
@@ -439,6 +441,8 @@ export default function App() {
               {/* Still reachable directly, for anyone who wants the full page
                   rather than the booking-time prompt. */}
               <Stack.Screen name="Login" component={LoginScreen} />
+              <Stack.Screen name="PrivacyPolicy" component={PrivacyPolicyScreen} />
+              <Stack.Screen name="Terms" component={TermsScreen} />
               <Stack.Screen name="Splash" component={SplashScreen} initialParams={{ nextScreen: 'CustomerTabs' }} />
             </>
           ) : (
@@ -489,6 +493,8 @@ export default function App() {
               <Stack.Screen name="MyFlightBookings" component={MyFlightBookingsScreen} />
               <Stack.Screen name="ChatInbox" component={ChatInboxScreen} />
               <Stack.Screen name="ChatScreen" component={ChatScreen} />
+              <Stack.Screen name="PrivacyPolicy" component={PrivacyPolicyScreen} />
+              <Stack.Screen name="Terms" component={TermsScreen} />
               <Stack.Screen name="AdminItineraryUpload" component={AdminItineraryUploadScreen} />
               <Stack.Screen name="AdminItineraries" component={AdminItinerariesScreen} />
               <Stack.Screen name="SupplierNetwork" component={ManageSuppliersScreen} />

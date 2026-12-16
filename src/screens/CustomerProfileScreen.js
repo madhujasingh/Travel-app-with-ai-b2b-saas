@@ -586,6 +586,34 @@ const CustomerProfileScreen = ({ navigation }) => {
     setEditModalVisible(true);
   };
 
+  const performAccountDeletion = async () => {
+    try {
+      const response = await fetch(`${API_CONFIG.BASE_URL}/auth/account`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data?.message || data?.error || 'Unable to delete your account right now.');
+      }
+      appAlert('Account deleted', 'Your account and personal details have been removed.');
+      logout();
+    } catch (error) {
+      appAlert('Delete account', error.message || 'Unable to delete your account right now.');
+    }
+  };
+
+  const confirmDeleteAccount = () => {
+    appAlert(
+      'Delete your account?',
+      'This permanently removes your name, email and phone and signs you out. Booking records we are legally required to keep are retained without your personal details. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: performAccountDeletion },
+      ]
+    );
+  };
+
   const saveProfile = async () => {
     if (!editName.trim()) {
       appAlert('Name required', 'Please enter your name.');
@@ -723,6 +751,24 @@ const CustomerProfileScreen = ({ navigation }) => {
                 <Text style={styles.backToDashboardText}>Back to dashboard</Text>
               </TouchableOpacity>
             )}
+
+            <View style={styles.accountFooter}>
+              <TouchableOpacity onPress={() => navigation.navigate('PrivacyPolicy')}>
+                <Text style={styles.accountFooterLink}>Privacy Policy</Text>
+              </TouchableOpacity>
+              <Text style={styles.accountFooterDot}>•</Text>
+              <TouchableOpacity onPress={() => navigation.navigate('Terms')}>
+                <Text style={styles.accountFooterLink}>Terms of Service</Text>
+              </TouchableOpacity>
+              {!isStaff && !!token && (
+                <>
+                  <Text style={styles.accountFooterDot}>•</Text>
+                  <TouchableOpacity onPress={confirmDeleteAccount}>
+                    <Text style={[styles.accountFooterLink, { color: '#F44336' }]}>Delete Account</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
 
             {!isDesktop && (
               <TouchableOpacity style={styles.logoutButton} onPress={logout}>
@@ -1185,6 +1231,17 @@ const styles = StyleSheet.create({
     color: Colors.accentBlueDark,
   },
 
+  accountFooter: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 24,
+    marginBottom: 8,
+    paddingHorizontal: 15,
+  },
+  accountFooterLink: { fontSize: 12.5, color: Colors.textMuted, fontWeight: '600', paddingVertical: 4 },
+  accountFooterDot: { marginHorizontal: 8, color: Colors.textMuted },
   logoutButton: {
     flexDirection: 'row',
     alignItems: 'center',
