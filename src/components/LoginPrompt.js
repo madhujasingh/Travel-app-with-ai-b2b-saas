@@ -9,6 +9,7 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -24,6 +25,7 @@ import useResponsive from '../hooks/useResponsive';
 import { useAuth } from '../context/AuthContext';
 import API_CONFIG from '../config/api';
 import { appAlert } from '../utils/appAlert';
+import { LEGAL } from '../config/legal';
 
 const BENEFITS = [
   { icon: 'pricetags-outline', text: 'Member fares on flights, hotels and holidays' },
@@ -39,8 +41,84 @@ const LoginPrompt = ({ visible, onClose, onSuccess, message }) => {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [loading, setLoading] = useState(false);
+  // Forgot password: null (hidden) -> 'request' (email) -> 'reset' (code + new password)
+  const [forgotStep, setForgotStep] = useState(null);
+  const [code, setCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+
+  const resetForgot = () => {
+    setForgotStep(null);
+    setCode('');
+    setNewPassword('');
+    setConfirmPassword('');
+  };
+
+  const postAuth = async (path, body) => {
+    const response = await fetch(`${API_CONFIG.BASE_URL}/auth/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    let data = {};
+    try {
+      data = await response.json();
+    } catch (e) {
+      data = {};
+    }
+    if (!response.ok) throw new Error(data?.message || data?.error || 'Something went wrong. Please try again.');
+    return data;
+  };
+
+  const requestCode = async () => {
+    if (!email.trim() || !email.includes('@')) {
+      appAlert('Forgot password', 'Please enter the email you signed up with.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await postAuth('forgot-password', { email: email.trim() });
+      appAlert('Check your email', data.message);
+      setForgotStep('reset');
+    } catch (error) {
+      appAlert('Forgot password', error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const submitReset = async () => {
+    if (!/^\d{6}$/.test(code.trim())) {
+      appAlert('Reset password', 'Enter the 6-digit code from your email.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      appAlert('Reset password', 'Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      appAlert('Reset password', 'The two passwords do not match.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await postAuth('reset-password', {
+        email: email.trim(),
+        code: code.trim(),
+        newPassword,
+      });
+      appAlert('Password reset', data.message);
+      setPassword('');
+      resetForgot();
+    } catch (error) {
+      appAlert('Reset password', error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const reset = () => {
+    resetForgot();
     setEmail('');
     setPassword('');
     setName('');
@@ -115,12 +193,88 @@ const LoginPrompt = ({ visible, onClose, onSuccess, message }) => {
           <Ionicons name="close" size={22} color={Colors.textLight} />
         </Pressable>
 
-        <Text style={styles.title}>{mode === 'signin' ? 'Log in' : 'Create your account'}</Text>
+        <Text style={styles.title}>
+          {forgotStep ? 'Reset password' : mode === 'signin' ? 'Log in' : 'Create your account'}
+        </Text>
         <Text style={styles.subtitle}>
-          {message || 'Sign in to continue with your booking.'}
+          {forgotStep === 'request'
+            ? "Enter your email and we'll send you a 6-digit code."
+            : forgotStep === 'reset'
+              ? `Enter the code we sent to ${email.trim()} and choose a new password.`
+              : message || 'Sign in to continue with your booking.'}
         </Text>
 
         <ScrollView keyboardShouldPersistTaps="handled" style={styles.formScroll}>
+          {forgotStep ? (
+            <>
+              {forgotStep === 'request' ? (
+                <>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Email address"
+                    placeholderTextColor={Colors.textMuted}
+                    value={email}
+                    onChangeText={setEmail}
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                  />
+                  <Pressable
+                    style={[styles.submitButton, loading && styles.submitButtonDisabled]}
+                    onPress={requestCode}
+                    disabled={loading}
+                  >
+                    {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.submitText}>Send code</Text>}
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="6-digit code"
+                    placeholderTextColor={Colors.textMuted}
+                    value={code}
+                    onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, 6))}
+                    keyboardType="number-pad"
+                    maxLength={6}
+                  />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="New password (min 6 characters)"
+                    placeholderTextColor={Colors.textMuted}
+                    value={newPassword}
+                    onChangeText={setNewPassword}
+                    secureTextEntry
+                    autoCapitalize="none"
+                  />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Confirm new password"
+                    placeholderTextColor={Colors.textMuted}
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                    secureTextEntry
+                    autoCapitalize="none"
+                  />
+                  <Pressable
+                    style={[styles.submitButton, loading && styles.submitButtonDisabled]}
+                    onPress={submitReset}
+                    disabled={loading}
+                  >
+                    {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.submitText}>Reset password</Text>}
+                  </Pressable>
+                  <Pressable onPress={requestCode} disabled={loading} style={styles.switchRow}>
+                    <Text style={styles.switchLink}>Send a new code</Text>
+                  </Pressable>
+                </>
+              )}
+              <Pressable onPress={resetForgot} style={styles.switchRow}>
+                <Text style={styles.switchText}>
+                  Back to <Text style={styles.switchLink}>Log in</Text>
+                </Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
           {mode === 'signup' && (
             <TextInput
               style={styles.input}
@@ -148,6 +302,12 @@ const LoginPrompt = ({ visible, onClose, onSuccess, message }) => {
             secureTextEntry
           />
 
+          {mode === 'signin' && (
+            <Pressable onPress={() => setForgotStep('request')} style={styles.forgotRow}>
+              <Text style={styles.switchLink}>Forgot password?</Text>
+            </Pressable>
+          )}
+
           <Pressable
             style={[styles.submitButton, loading && styles.submitButtonDisabled]}
             onPress={submit}
@@ -169,6 +329,15 @@ const LoginPrompt = ({ visible, onClose, onSuccess, message }) => {
               <Text style={styles.switchLink}>{mode === 'signin' ? 'Sign up' : 'Log in'}</Text>
             </Text>
           </Pressable>
+            </>
+          )}
+
+          <Text style={styles.legalNote}>
+            By continuing you agree to our{' '}
+            <Text style={styles.switchLink} onPress={() => Linking.openURL(LEGAL.termsUrl)}>Terms of Service</Text>
+            {' '}and{' '}
+            <Text style={styles.switchLink} onPress={() => Linking.openURL(LEGAL.privacyUrl)}>Privacy Policy</Text>.
+          </Text>
         </ScrollView>
       </View>
     </View>
@@ -274,6 +443,8 @@ const styles = StyleSheet.create({
   },
   submitButtonDisabled: { opacity: 0.7 },
   submitText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  forgotRow: { alignSelf: 'flex-end', marginBottom: 12, marginTop: -4 },
+  legalNote: { marginTop: 16, fontSize: 11.5, color: Colors.textMuted, textAlign: 'center', lineHeight: 17 },
   switchRow: { marginTop: 16, alignItems: 'center' },
   switchText: { fontSize: 13, color: Colors.textLight },
   switchLink: { color: Colors.primary, fontWeight: '700' },

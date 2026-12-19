@@ -1028,7 +1028,6 @@ const HotelDetailScreen = ({ route, navigation }) => {
                         <Ionicons name="close" size={18} color={Colors.textMuted} />
                       </TouchableOpacity>
                     </View>
-                    <Text style={styles.reviewResultRow}>Booking ID: {reviewResult.bookingId}</Text>
                     <Text style={styles.reviewResultRow}>
                       Confirmed total: {reviewResult.option?.pricing?.currency}{' '}
                       <MarkupPrice

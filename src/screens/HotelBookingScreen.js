@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -349,6 +350,18 @@ const HotelBookingScreen = ({ route, navigation }) => {
         throw new Error('Could not generate your voucher. Please try again.');
       }
       const arrayBuffer = await pdfResponse.arrayBuffer();
+      if (Platform.OS === 'web') {
+        // expo-file-system has no web implementation - hand the PDF to the browser.
+        const url = URL.createObjectURL(new Blob([arrayBuffer], { type: 'application/pdf' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `hotel-voucher-${bookingId}.pdf`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        return;
+      }
       const file = new FileSystem.File(FileSystem.Paths.cache, `hotel-voucher-${bookingId}.pdf`);
       file.create({ overwrite: true });
       file.write(new Uint8Array(arrayBuffer));
